@@ -177,6 +177,10 @@ jobs:
           df -h "$WORKSPACE_ROOT"
 
       - name: Clone UniXNU, UniXNU-sheng and patch UEFI
+        env:
+          CORE_REF: ${{ inputs.core_ref }}
+          SHENG_REF: ${{ inputs.sheng_ref }}
+          UEFI_REF: ${{ inputs.uefi_ref }}
         run: |
           set -euo pipefail
           git clone --no-tags https://github.com/UniXNU/UniXNU.git "$CORE_DIR"
@@ -361,6 +365,7 @@ jobs:
           chmod 0644 "$SEED_PATH"
           ls -lh "$SEED_PATH"
           echo "seed_path=$SEED_PATH" >> "$GITHUB_OUTPUT"
+          echo "SEED_PATH=$SEED_PATH" >> "$GITHUB_ENV"
         id: seed
 
       - name: Save Data seed to cache immediately (before kernel compile)
