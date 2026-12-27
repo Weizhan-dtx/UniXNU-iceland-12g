@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 
@@ -91,7 +92,35 @@ def build_touch_objects(
             if not target_h.exists():
                 shutil.copyfile(h, target_h)
     macos_sdk_env = os.environ.get('ICELAND_MACOS_SDK')
-    macos_sdk = Path(macos_sdk_env) if macos_sdk_env else (Path.home() / 'droidvm-build/macos/toolchains/sdks/MacOSX26.1.sdk')
+    # Use the real kernel recipe sysroot passed in `sdk` (or explicit env), never the author's local laptop path.
+    if macos_sdk_env:
+        macos_sdk = Path(macos_sdk_env)
+    elif sdk and Path(sdk).is_dir():
+        macos_sdk = Path(sdk)
+    else:
+        macos_sdk = Path(subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip())
+
+    # Ensure TargetConditionals.h is always resolvable from hid_inc.
+    tc_candidates = [
+        macos_sdk / 'usr/include/TargetConditionals.h',
+        (Path(sdk) / 'usr/include/TargetConditionals.h') if sdk else Path('/nonexistent'),
+        tree / '.cache/fakeroot/usr/include/TargetConditionals.h',
+        tree / 'scripts/linux/TargetConditionals.h',
+    ]
+    tc_src = next((p for p in tc_candidates if p.is_file()), None)
+    require(tc_src is not None, f'No TargetConditionals.h found in {[str(p) for p in tc_candidates]}')
+    shutil.copyfile(tc_src, hid_inc / 'TargetConditionals.h')
+
+    # Kernel recipe targets arm64e-apple-ios, but IOHID vtable ABI for macOS needs TARGET_OS_OSX=1.
+    tc_osx_wrapper = touch_out / 'touch-tc-osx.h'
+    tc_osx_wrapper.write_text(
+        '#include <TargetConditionals.h>\n'
+        '#ifdef TARGET_OS_OSX\n'
+        '#undef TARGET_OS_OSX\n'
+        '#endif\n'
+        '#define TARGET_OS_OSX 1\n'
+    )
+
     macos_sdk_kernel_hdr = macos_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers'
     gfx_hdr = macos_sdk_kernel_hdr / 'IOKit/graphics/IOGraphicsTypes.h'
     if gfx_hdr.is_file():
@@ -104,6 +133,7 @@ def build_touch_objects(
     sdk_usr_hdr = tree / '.cache/fakeroot/usr/include'
     hid_cflags = (
         '-DNATIVE_HID_SOURCE_API=1',
+        '-include', str(tc_osx_wrapper),
         '-I', str(hid_inc),
         '-I', str(touch_dir),
         '-idirafter', str(sdk_kernel_hdr),
