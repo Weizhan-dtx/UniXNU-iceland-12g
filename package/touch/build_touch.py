@@ -92,13 +92,11 @@ def build_touch_objects(
             if not target_h.exists():
                 shutil.copyfile(h, target_h)
     macos_sdk_env = os.environ.get('ICELAND_MACOS_SDK')
-    # Use the real kernel recipe sysroot passed in `sdk` (or explicit env), never the author's local laptop path.
+    # IOGraphics / Kernel.framework headers with Versions/A layout come from the macOS SDK on the runner.
     if macos_sdk_env:
         macos_sdk = Path(macos_sdk_env)
-    elif sdk and Path(sdk).is_dir():
-        macos_sdk = Path(sdk)
     else:
-        macos_sdk = Path(subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip())
+        macos_sdk = Path(subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip())
 
     # Ensure TargetConditionals.h is always resolvable from hid_inc.
     tc_candidates = [
@@ -121,17 +119,28 @@ def build_touch_objects(
         '#define TARGET_OS_OSX 1\n'
     )
 
-    macos_sdk_kernel_hdr = macos_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers'
-    gfx_hdr = macos_sdk_kernel_hdr / 'IOKit/graphics/IOGraphicsTypes.h'
-    if gfx_hdr.is_file():
-        gfx_dst = hid_inc / 'IOKit/graphics'
-        gfx_dst.mkdir(parents=True, exist_ok=True)
-        if not (gfx_dst / 'IOGraphicsTypes.h').exists():
-            shutil.copyfile(gfx_hdr, gfx_dst / 'IOGraphicsTypes.h')
+    # Copy graphics headers (IOGraphicsTypes.h and sibling headers it may include).
+    gfx_src_dirs = [
+        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers/IOKit/graphics',
+        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Headers/IOKit/graphics',
+        macos_sdk / 'System/Library/Frameworks/IOKit.framework/Headers/graphics',
+        (Path(sdk) / 'System/Library/Frameworks/Kernel.framework/Headers/IOKit/graphics') if sdk else Path('/nonexistent'),
+        tree / '.cache/fakeroot/System/Library/Frameworks/Kernel.framework/Versions/A/Headers/IOKit/graphics',
+    ]
+    gfx_src = next((d for d in gfx_src_dirs if d.is_dir() and (d / 'IOGraphicsTypes.h').is_file()), None)
+    require(gfx_src is not None, f'IOGraphicsTypes.h not found in {[str(d) for d in gfx_src_dirs]}')
+    gfx_dst = hid_inc / 'IOKit/graphics'
+    gfx_dst.mkdir(parents=True, exist_ok=True)
+    for h in sorted(gfx_src.glob('*.h')):
+        if not (gfx_dst / h.name).exists():
+            shutil.copyfile(h, gfx_dst / h.name)
 
-    sdk_kernel_hdr = macos_sdk_kernel_hdr if macos_sdk_kernel_hdr.is_dir() else (tree / '.cache/fakeroot/System/Library/Frameworks/Kernel.framework/Versions/A/Headers')
+    sdk_kernel_hdr = next((d for d in [
+        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers',
+        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Headers',
+    ] if d.is_dir()), tree / '.cache/fakeroot/System/Library/Frameworks/Kernel.framework/Versions/A/Headers')
     sdk_usr_hdr = tree / '.cache/fakeroot/usr/include'
-    hid_cflags = (
+    hid_cflags = [
         '-DNATIVE_HID_SOURCE_API=1',
         '-include', str(tc_osx_wrapper),
         '-I', str(hid_inc),
@@ -139,7 +148,16 @@ def build_touch_objects(
         '-idirafter', str(sdk_kernel_hdr),
         '-idirafter', str(sdk_usr_hdr),
         '-Wno-deprecated-enum-enum-conversion',
-    )
+    ]
+    for extra_inc in (
+        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Headers',
+        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers',
+        macos_sdk / 'usr/include',
+    ):
+        if extra_inc.is_dir() and str(extra_inc) not in hid_cflags:
+            hid_cflags += ['-idirafter', str(extra_inc)]
+    hid_cflags = tuple(hid_cflags)
+
     hid_obj = touch_out / 'NativeHidInput.o'
     compile_cpp(sheng_hid, hid_obj, hid_cflags)
 
