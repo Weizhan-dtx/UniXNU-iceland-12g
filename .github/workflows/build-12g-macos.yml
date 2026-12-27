@@ -324,28 +324,28 @@ jobs:
             echo "Reusing preserved Data seed from Actions cache"
           else
             rm -f "$SEED_PATH"
-            seed_info="$(python3 - "$BOARD_DIR" <<'PY'
-          import os, re, sys, tomllib
+            python3 - "$BOARD_DIR" "$RUNNER_TEMP/seed-info.json" <<'PY'
+          import json, os, re, sys, tomllib
           from pathlib import Path
           board = Path(sys.argv[1])
           text = (board / 'configs/iceland_macos_defconfig').read_text()
           uuid = re.search(r'CONFIG_XNU_OWNER_DATA_VOLUME_UUID="([^"]+)"', text).group(1)
           doc = tomllib.loads((board / 'board.toml').read_text())
           gib = doc['payload']['runtime']['data_gib']
-          sys.path.insert(0, os.environ.get('CORE_DIR', '') + '/scripts')
-          sys.path.insert(0, 'scripts')
+          sys.path.insert(0, os.path.join(os.environ['CORE_DIR'], 'scripts'))
           from unixnu.cli import parser
           from unixnu.config import Context
           from unixnu.ipsw import Ipsw
           ctx = Context(parser().parse_args(['status', '-D', str(board), '--json']))
           os_image = Ipsw(ctx).disk_image('OS')
-          print(uuid)
-          print(gib)
-          print(os_image)
+          # Write structured result to a file instead of stdout so core log() lines never pollute values.
+          Path(sys.argv[2]).write_text(json.dumps({'uuid': uuid, 'gib': gib, 'os_image': str(os_image)}))
           PY
-            )"
-            { IFS= read -r uuid; IFS= read -r gib; IFS= read -r os_image; } <<< "$seed_info"
-            [ -n "$uuid" ] && [ -n "$gib" ] && [ -f "$os_image" ]
+            uuid=$(jq -r '.uuid' "$RUNNER_TEMP/seed-info.json")
+            gib=$(jq -r '.gib' "$RUNNER_TEMP/seed-info.json")
+            os_image=$(jq -r '.os_image' "$RUNNER_TEMP/seed-info.json")
+            [ -n "$uuid" ] && [ -n "$gib" ] || { echo "::error::Invalid seed metadata in seed-info.json"; cat "$RUNNER_TEMP/seed-info.json"; exit 1; }
+            [ -f "$os_image" ] || { echo "::error::OS disk image is not a regular file: $os_image"; exit 1; }
             python3 - "$RUNNER_TEMP/account.json" <<'PY'
           import json, os, sys
           user = os.environ.get('LAB_USER') or 'unixnu'
