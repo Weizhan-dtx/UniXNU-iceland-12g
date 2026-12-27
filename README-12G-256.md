@@ -118,9 +118,15 @@ git push -u origin main
 3. 把 `opd2513-firmware.tar.gz` 拖到附件框上传，点 **Publish release**。
 4. 注意 `firmware-v1` 这个 Release **不能是 Draft（草稿）状态**，否则 `gh release download` 默认找不到它。
 
-> **GitHub 额度提醒（重要）**：本工作流使用 **`macos-26`**（Apple Silicon macOS runner）。
-> - 公开仓库的标准 hosted runner 免费；**私有仓库的 macOS runner 按 Linux 的约 10 倍消耗 GitHub Actions 免费分钟额度**，且单次完整编译加下载 IPSW 往往需要数小时。若你是 GitHub Free 账号且没有可用额度/付费余额，任务可能因额度不足无法启动或提前终止。
-> - 备选方案：在本机/借用一台 Apple Silicon Mac 上构建（工具链命令与 workflow 内一致），或确认账号 Actions billing 设置里有充足额度。
+> **GitHub 额度提醒（重要）与推荐的免费组合方案**：本工作流使用 **`macos-26`**（Apple Silicon macOS runner）。
+> - **公开仓库**的标准 hosted runner（含 macOS）**完全免费、不限分钟**；**私有仓库**的 macOS runner 按 Linux 的约 **10 倍**消耗 GitHub Actions 免费分钟额度（Free 账号每月 2000 分钟只折合 200 分钟 macOS 时间，远不够一次数小时的编译）。
+> - 本仓库代码里**没有任何闭源固件**（固件只通过 Release/URL 下载），因此强烈推荐对新手用这个省钱组合：
+>   1. **仓库 A（Public 公开）**：推送本板级代码仓库（只含代码和补丁），Actions 编译在这里免费跑。
+>   2. **仓库 B（Private 私有，例如 `opd2513-firmware-private`）**：在里面建 Release `firmware-v1` 上传 `opd2513-firmware.tar.gz`，固件不公开。
+>   3. 在 GitHub 网页头像 → **Settings → Developer settings → Personal access tokens → Fine-grained tokens** 创建一个 Token：Repository access 只选仓库 B，Permissions 只给 **Contents: Read-only**（有效期建议 30 天）。
+>   4. 在**仓库 A** 的 **Settings → Secrets and variables → Actions** 添加 Secret：名称 `FIRMWARE_TOKEN`，值填上面那个 Token。
+>   5. 触发 workflow 时把输入 **`firmware_repo`** 填成仓库 B 的 `owner/仓库名`（例如 `zhangsan/opd2513-firmware-private`）。工作流会优先用 `FIRMWARE_TOKEN` 去私有仓库 B 下载固件（Token 不会写进任何日志），代码仓库 A 保持公开免费编译。
+> - 如果你用**全私有仓库**方案，请确认账号 Actions billing 有充足付费余额；不要直接拿 Free 账号的免费额度跑私有 macOS 编译。
 
 ---
 
@@ -131,6 +137,7 @@ git push -u origin main
 | 名称 | 类型 | 必填？ | 说明 |
 | --- | --- | --- | --- |
 | `UNIXNU_UNIQUE_CHIP_ID` | Secret | 否 | 平台身份种子（1–16 位非零十六进制）。不设时默认用 workflow 输入 `unique_chip_id`（默认 `00000001`）。想自定义可填 `openssl rand -hex 8` 生成的值。 |
+| `FIRMWARE_TOKEN` | Secret | 仅“公开代码仓库 + 私有固件仓库”方案需要 | 对私有固件仓库有 Contents 只读权限的 fine-grained PAT。设置后固件下载优先使用它，否则使用本仓库自带的 `github.token`。 |
 | `UNIXNU_LAB_PASSWORD` | Secret | 强烈建议设 | 首次生成的 macOS Data 卷里本地管理员 `unixnu` 的密码。**不设时核心默认密码为公开字符串 `password`，且开启自动登录和跳过 Setup！真机进桌面后请立刻改密码。** |
 | `UNIXNU_LAB_USER` | Repository variable | 否 | 默认用户名 `unixnu`，如需改用户名可在此配置（Variable 而非 Secret）。 |
 
@@ -140,6 +147,7 @@ git push -u origin main
 | --- | --- | --- |
 | `preflight_only` | `false` | **强烈建议先勾选跑一次**（不下载固件和 IPSW，几分钟内验证仓库拉取、子模块、补丁序列与配置解析）。 |
 | `firmware_release_tag` | `firmware-v1` | 上一步建好的固件 Release 标签。 |
+| `firmware_repo` | 空（默认当前仓库） | 填 `owner/私有固件仓库名` 可从另一个私有仓库的 Release 拉固件（配合 Secret `FIRMWARE_TOKEN` 使用）。 |
 | `firmware_url` | 空 | 如果固件在别处有带签名的临时 HTTPS 直链，填这个（优先级高于 Release tag，日志中会自动打码）。 |
 | `unique_chip_id` | `00000001` | 默认平台种子，设置了 Secret 时会被 Secret 覆盖。 |
 | `allow_fw_mismatch` | `true` | 首轮保持 `true`；对齐了你机器自己的固件哈希后可关掉做严格校验。 |

@@ -24,9 +24,14 @@ on:
         default: "76af4c5b70de883360a86f5a81f2214bd151ebad"
         type: string
       firmware_release_tag:
-        description: Tag of a Release in THIS repository that carries opd2513-firmware.tar.gz
+        description: Tag of the Release that carries opd2513-firmware.tar.gz
         required: false
         default: "firmware-v1"
+        type: string
+      firmware_repo:
+        description: owner/name of repo holding the firmware Release (empty = this repo; can point to a PRIVATE repo for free public-repo Actions)
+        required: false
+        default: ""
         type: string
       firmware_url:
         description: Direct HTTPS URL of opd2513-firmware.tar.gz (overrides firmware_release_tag; masked in logs)
@@ -194,8 +199,10 @@ jobs:
       - name: Download and stage OPD2513 firmware
         if: ${{ !inputs.preflight_only }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          # FIRMWARE_TOKEN secret (read access to private firmware repo) overrides default github.token when set.
+          GH_TOKEN: ${{ secrets.FIRMWARE_TOKEN || github.token }}
           FW_TAG: ${{ inputs.firmware_release_tag }}
+          FW_REPO: ${{ inputs.firmware_repo }}
           ALLOW_MISMATCH: ${{ inputs.allow_fw_mismatch }}
         run: |
           set -euo pipefail
@@ -204,8 +211,10 @@ jobs:
             echo "::add-mask::$fw_url"
             curl -fL --retry 3 "$fw_url" -o "$RUNNER_TEMP/opd2513-firmware.tar.gz"
           else
+            target_repo="${FW_REPO:-$GITHUB_REPOSITORY}"
+            echo "Downloading opd2513-firmware.tar.gz from release $FW_TAG of $target_repo"
             mkdir -p "$RUNNER_TEMP/fw-dl"
-            gh release download "$FW_TAG" --repo "$GITHUB_REPOSITORY" \
+            gh release download "$FW_TAG" --repo "$target_repo" \
               --pattern 'opd2513-firmware.tar.gz' --dir "$RUNNER_TEMP/fw-dl"
             cp "$RUNNER_TEMP/fw-dl/opd2513-firmware.tar.gz" "$RUNNER_TEMP/opd2513-firmware.tar.gz"
           fi
