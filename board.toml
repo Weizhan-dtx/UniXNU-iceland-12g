@@ -5,13 +5,18 @@ name = "iceland"
 soc = "SM8850P"
 soc_source = "sm8850"
 os_profile = "macos-27.3-26C5035r"
-description = "OnePlus Pad 3 Pro (OPD2513 / OP6547L1, SM8850P, 16 GB RAM, 3392x2400)"
+description = "OnePlus Pad 3 Pro (OPD2513 / OP6547L1, SM8850P, 12 GB RAM, 256 GB SAMSUNG UFS, 3392x2400) [12GB+256GB adaptation]"
 kit = "iceland"
 
 [userdata]
-# Dedicated non-overlapping 300.000 GiB UniXNU partition (sda20 "unixnu", merged 155 GiB WinData sda21 back into unixnu).
-first_lba = 45801216
-last_lba = 124444415
+# 12GB+256GB unit (SAMSUNG KLUEG4RHKF-F0H1, 61,853,696 x 4096 B sectors, lastUsable LBA 61853690):
+# plan-B dual boot -- Android userdata (sda15) shrunk to 4444908..39833594 (135.0 GiB),
+# macOS unixnu partition 39833595..61853690 (84.0 GiB).
+# The XNU kernel (iceland-dynamic-unixnu-gpt.patch) locates the partition at runtime by GPT
+# label "unixnu" and validates bounds against LBA 1 usable limits; [userdata] LBA values below
+# are used for offline userdata image sizing/metadata and must match the target plan-B GPT.
+first_lba = 39833595
+last_lba = 61853690
 lba_bytes = 4096
 
 [components]
@@ -114,7 +119,12 @@ timeout = 1
 loader = "firmware"
 title = "UniXNU macOS (OPD2513)"
 tools = true
-panic_screen = true
+# 12GB high DRAM window 0x8c0000000 + 0x240000000 (9 GiB) up to physical top 0xb00000000.
+# Must equal the memory node size in dts/iceland.dts (checked by the ADT builder).
+dram_size = "0x240000000"
+# Keep panic screen off for bring-up: on the pinned core the panic screen code did not fit the
+# kernel padding cave before PANIC_CAVE_END. Entry probes remain active.
+panic_screen = false
 text_fixups = [
   "dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5",
   "dyld_shared_cache_arm64e.03,5b6ce84,8a782036,2a062036",
@@ -152,11 +162,15 @@ packed_data_ramdisk = true
 persistent_data = true
 
 [payload.runtime]
+# First-boot milestone: NativeLegacyDisplay software rendering without the NativeMetal userland
+# bundle. The vendored SM8850 SoC feed has no Sm8850Platform kit; enable gpu_addon once
+# an SM8850 GPU platform kit and full Metal stack are available.
+gpu_addon = false
 tool = "scripts/build-boot-runtime.py"
 target = "macos27"
 build = "26C5035r"
 data_seed_tool = "scripts/make-macos-data-seed.py"
-data_gib = 128
+data_gib = 64
 skip_setup = true
 boot_shims = true
 trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]

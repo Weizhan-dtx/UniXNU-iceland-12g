@@ -41,7 +41,7 @@ extern void iceland_ufs_io_unlock(void) __attribute__((weak_import));
 #define BOOTB_BUF_BYTES     (BOOTB_MAX_SECS * BOOTB_SECTOR_BYTES) /* 112 KiB */
 #define BOOTB_DEV_NAME      "iceland_bootb"
 #define SDAGPT_DEV_NAME     "iceland_sdagpt"
-#define SDA_TOTAL_SECS      124444672ULL
+#define SDAGPT_HDR_LBA      1ULL
 #define SDAGPT_SECS         16ULL /* 0..7 = primary LBA 0..7, 8..15 = backup LBA (N-8)..(N-1) */
 
 static LCK_GRP_DECLARE(g_bootb_lck_grp, "iceland-bootb");
@@ -127,6 +127,20 @@ bootb_read(dev_t dev, struct uio *uio, int ioflag __unused)
 {
     lck_mtx_lock(&g_bootb_lock);
     if (minor(dev) == 1) {
+        /* Read GPT LBA 1 header and take AlternateLBA (+32) so backup GPT offsets work on both
+         * 256 GB (61,853,696 sectors) and 512 GB (124,444,672 sectors) UFS units. */
+        bootb_ufs_lock();
+        int ok_hdr = native_ufs_part_read(0U, SDAGPT_HDR_LBA, 1U, g_bootb_buf);
+        bootb_ufs_unlock();
+        if (!ok_hdr || memcmp(g_bootb_buf, "EFI PART", 8) != 0) {
+            return EIO;
+        }
+        uint64_t alt_lba = 0;
+        memcpy(&alt_lba, g_bootb_buf + 32, sizeof(alt_lba));
+        if (alt_lba < 64ULL) {
+            return EIO;
+        }
+        const uint64_t backup_first = alt_lba - 7ULL; /* sectors 8..15 map to (N-8)..(N-1) = alt_lba-7 .. alt_lba */
         const uint64_t total_bytes = SDAGPT_SECS * BOOTB_SECTOR_BYTES;
         int err = 0;
         while (uio_resid(uio) > 0) {
@@ -138,7 +152,7 @@ bootb_read(dev_t dev, struct uio *uio, int ioflag __unused)
             uint64_t want = (uint64_t)uio_resid(uio);
             uint64_t avail = BOOTB_SECTOR_BYTES - sec_off;
             if (want > avail) want = avail;
-            uint64_t abs_lba = (sec_idx < 8ULL) ? sec_idx : (SDA_TOTAL_SECS - 8ULL + (sec_idx - 8ULL));
+            uint64_t abs_lba = (sec_idx < 8ULL) ? sec_idx : (backup_first + (sec_idx - 8ULL));
             bootb_ufs_lock();
             int ok = native_ufs_part_read(0U, abs_lba, 1U, g_bootb_buf);
             bootb_ufs_unlock();

@@ -590,7 +590,7 @@ bool NativeUfs::start(IOService *provider)
 
     /* Plan A: Expose remaining unused unixnu tail (> 128 GiB PersistOverlay + 64 MiB guard) as a
      * native 4K read-write persistent UFS disk ("Extra", ~155.6 GiB) without touching existing Data. */
-    constexpr uint64_t kDataOverlayReserve = 33555457ULL + 16384ULL; // 128 GiB PersistOverlay + 64 MiB guard
+    constexpr uint64_t kDataOverlayReserve = 16777216ULL + 16384ULL; // 64 GiB PersistOverlay + 64 MiB guard (12+256 plan B)
     const uint64_t extra_rel_lba = (g_data_store_rel_lba + kDataOverlayReserve + 255ULL) & ~255ULL;
     if (g_unixnu_total_sectors > extra_rel_lba + 262144ULL) {
         const uint64_t extra_sectors = (g_unixnu_total_sectors - extra_rel_lba) & ~255ULL;

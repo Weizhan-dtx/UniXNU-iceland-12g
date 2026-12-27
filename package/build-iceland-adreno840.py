@@ -18,10 +18,10 @@ from pathlib import Path
 DEVICE_DEFAULT = Path(__file__).resolve().parents[1]
 
 EXPECTED_FIRMWARE = {
-    'iceland_gmu_firmware': ('gen80200_gmu.bin', '7e2f9381dbae6ba3eda632e51e07377a90a9549e2e164a033255ab4ecd431ba8'),
-    'iceland_sqe_firmware': ('gen80200_sqe.fw', '1f1c7bae8050a9910902ec42b3d741ff3a68bc21114dea966a502ade2a9b606d'),
+    'iceland_gmu_firmware': ('gen80200_gmu.bin', '725344bcf464a067c73ae3086fbf5f1c469497d155fd275e63e14c7ec053e5f0'),
+    'iceland_sqe_firmware': ('gen80200_sqe.fw', 'e2d4e74282f50e40788b83b9ba4a5f5894c7975ed356c03a0161372d78f12932'),
     'iceland_aqe_firmware': ('gen80200_aqe.fw', 'ed7916ca84e663d63fa94b0d40cc8c222e362e6cff860c539a8cca30d3721b68'),
-    'iceland_zap_firmware': ('gen80200_zap.mbn', '36ed0f27e04909bc961286041ae918fbf9f81e7d88381b6b87a1a3ccf12cb862'),
+    'iceland_zap_firmware': ('gen80200_zap.mbn', '1cf0723c8d285d942af8f67e99acd10a10892f5a5ef7538153bba1f92ee3094f'),
 }
 
 
@@ -244,7 +244,11 @@ def main():
         fpath = fw_dir / fname
         require(fpath.is_file(), f'Missing GPU firmware: {fpath}')
         actual = sha(fpath)
-        require(actual == expected_sha, f'SHA-256 mismatch for {fname}: got {actual}, want {expected_sha}')
+        if actual != expected_sha:/n            if os.environ.get('ICELAND_ALLOW_FW_MISMATCH') == '1':
+                print(f'WARNING: SHA-256 mismatch for {fname}: got {actual}, expected {expected_sha} '
+                      f'(accepted because ICELAND_ALLOW_FW_MISMATCH=1)')
+            else:/n                require(False, f'SHA-256 mismatch for {fname}: got {actual}, want {expected_sha} '
+                               f'(set ICELAND_ALLOW_FW_MISMATCH=1 to accept this unit firmware)')
         size = fpath.stat().st_size
         fw_asm.append(
             f'\t.p2align 4\n'
