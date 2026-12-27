@@ -98,13 +98,15 @@ LOG="$OUT_DIR/device-info.txt"
 # Capture raw GPT headers + partition entry arrays straight to PC over exec-out (no on-device file writes).
 if [ "$ROOT_OK" -eq 1 ]; then
   LB="$(rsh 'cat /sys/class/block/sda/queue/logical_block_size' | tr -dc '0-9')"
-  SECS="$(rsh 'cat /sys/class/block/sda/size' | tr -dc '0-9')"
+  SECS_512="$(rsh 'cat /sys/class/block/sda/size' | tr -dc '0-9')"
   LB="${LB:-4096}"
-  if [ -n "$SECS" ] && [ "$SECS" -gt 100 ] && [ "$LB" -ge 512 ] 2>/dev/null; then
+  # Linux sysfs /sys/class/block/sda/size is ALWAYS expressed in 512-byte sectors; convert to logical blocks.
+  BLKS=$(( ${SECS_512:-0} * 512 / LB ))
+  if [ "$BLKS" -gt 100 ] 2>/dev/null && [ "$LB" -ge 512 ] 2>/dev/null; then
     echo
     echo "Dumping primary GPT (first 33 blocks) and backup GPT (last 33 blocks) read-only to PC..."
     adb exec-out "su -c 'dd if=/dev/block/sda bs=$LB count=33 2>/dev/null'" > "$OUT_DIR/gpt-primary.bin" || true
-    skip=$((SECS - 33))
+    skip=$((BLKS - 33))
     adb exec-out "su -c 'dd if=/dev/block/sda bs=$LB skip=$skip count=33 2>/dev/null'" > "$OUT_DIR/gpt-backup.bin" || true
 
     if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
@@ -154,7 +156,7 @@ def parse(path, label, base_lba):
             flag = '  <-- UniXNU target partition'
         print(f'  {name:24s} LBA {first:>10d}..{last:<10d} ({gib:8.2f} GiB){flag}')
 parse('gpt-primary.bin', 'PRIMARY GPT', 0)
-parse('gpt-backup.bin', 'BACKUP GPT', backup_base - 1)
+parse('gpt-backup.bin', 'BACKUP GPT', backup_base)
 PY
     fi
   fi

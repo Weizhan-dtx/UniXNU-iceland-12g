@@ -19,6 +19,7 @@
 
 # Touch controller (Novatek NT36536 cascade SPI):
 # vendor/firmware/FW_NT36536_HUAXING.img
+# (实测本机 OPD2513_11.C.18 位于 /odm/firmware/tp/25926/FW_NT36536_HUAXING.img)
 
 # Wi-Fi (Qualcomm WCN7860 / Peach PCIe0, 17cb:110e):
 # vendor/firmware_mnt/image/amss20.bin

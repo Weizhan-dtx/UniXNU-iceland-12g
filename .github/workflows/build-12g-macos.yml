@@ -49,10 +49,10 @@ on:
         default: "00000001"
         type: string
       allow_fw_mismatch:
-        description: Accept different gen80200 GPU firmware SHA-256 values (sets ICELAND_ALLOW_FW_MISMATCH=1)
+        description: Accept different gen80200 GPU firmware SHA-256 values (sets ICELAND_ALLOW_FW_MISMATCH=1; pins are from OPD2513_11.C.18)
         required: true
         type: boolean
-        default: true
+        default: false
       build_userdata:
         description: Also build SHNGROOT userdata-root.img (large download; uploaded zstd-compressed in 4 GiB parts)
         required: true
@@ -240,10 +240,10 @@ jobs:
                       if f.is_file():
                           shutil.copyfile(f, dst_root / sub / f.name)
           expected = {
-              'gen80200_gmu.bin': ('gpu-fw', '725344bcf464a067c73ae3086fbf5f1c469497d155fd275e63e14c7ec053e5f0'),
-              'gen80200_sqe.fw':  ('gpu-fw', 'e2d4e74282f50e40788b83b9ba4a5f5894c7975ed356c03a0161372d78f12932'),
-              'gen80200_aqe.fw':  ('gpu-fw', 'ed7916ca84e663d63fa94b0d40cc8c222e362e6cff860c539a8cca30d3721b68'),
-              'gen80200_zap.mbn': ('gpu-fw', '1cf0723c8d285d942af8f67e99acd10a10892f5a5ef7538153bba1f92ee3094f'),
+              'gen80200_gmu.bin': ('gpu-fw', '259c6a9f3b59333da4d99a966dc313853b571989b35022464ceb38e9aaef4e8c'),
+              'gen80200_sqe.fw':  ('gpu-fw', 'cc4d416207c3a3553d5def208c77abcd50d7cf7948a12045247160a6600e65a9'),
+              'gen80200_aqe.fw':  ('gpu-fw', 'e5c3ac2a5e2faf3a240479caf17c4c8d41a33a52786022d2cba0e4de411003a1'),
+              'gen80200_zap.mbn': ('gpu-fw', '6b2a536c005678d8acb283030a4edf694f0eb15130e16c9e818b52651905200d'),
               'FW_NT36536_HUAXING.img': ('touch-fw', None),
           }
           mismatches = []
@@ -492,7 +492,7 @@ jobs:
           (stage / 'READ-ME-BEFORE-FLASHING.txt').write_text(
               'NEVER run "fastboot flash userdata userdata-root.img" for the plan-B 84 GiB layout!\n'
               'userdata-root.img (SHNGROOT) belongs to the GPT partition labeled "unixnu",\n'
-              'not Android userdata. Do NOT flash _b (your stock Android slot).\n'
+              'not Android userdata. Do NOT flash your active Android slot (confirm with fastboot getvar current-slot; tested unit active slot was _a).\n'
               'Test boot from the active _b slot first:\n'
               '  1) fastboot boot boot.img\n'
               '  2) If the OnePlus Android 16 ABL replaces/drops the ramdisk and it bounces back to fastboot,\n'
@@ -594,6 +594,6 @@ jobs:
             echo
             echo "Plan-B geometry: unixnu LBA 39833595..61853690 (84.0 GiB), label \`unixnu\`."
             echo "**Do not run \`fastboot flash userdata ...\` from userdata-root.json.** It would overwrite Android userdata."
-            echo "First bring-up: stay on active slot (usually _b) and test \`fastboot boot boot.img\`, or"
+            echo "First bring-up: confirm active slot via fastboot getvar current-slot (tested unit is _a, do not flash it) and test boot.img, or"
             echo "\`fastboot boot boot-opd2513-embedded.img\` if ABL drops the boot ramdisk."
           } >> "$GITHUB_STEP_SUMMARY"

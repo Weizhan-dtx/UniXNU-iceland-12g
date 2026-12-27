@@ -18,10 +18,10 @@ from pathlib import Path
 DEVICE_DEFAULT = Path(__file__).resolve().parents[1]
 
 EXPECTED_FIRMWARE = {
-    'iceland_gmu_firmware': ('gen80200_gmu.bin', '725344bcf464a067c73ae3086fbf5f1c469497d155fd275e63e14c7ec053e5f0'),
-    'iceland_sqe_firmware': ('gen80200_sqe.fw', 'e2d4e74282f50e40788b83b9ba4a5f5894c7975ed356c03a0161372d78f12932'),
-    'iceland_aqe_firmware': ('gen80200_aqe.fw', 'ed7916ca84e663d63fa94b0d40cc8c222e362e6cff860c539a8cca30d3721b68'),
-    'iceland_zap_firmware': ('gen80200_zap.mbn', '1cf0723c8d285d942af8f67e99acd10a10892f5a5ef7538153bba1f92ee3094f'),
+    'iceland_gmu_firmware': ('gen80200_gmu.bin', '259c6a9f3b59333da4d99a966dc313853b571989b35022464ceb38e9aaef4e8c'),
+    'iceland_sqe_firmware': ('gen80200_sqe.fw', 'cc4d416207c3a3553d5def208c77abcd50d7cf7948a12045247160a6600e65a9'),
+    'iceland_aqe_firmware': ('gen80200_aqe.fw', 'e5c3ac2a5e2faf3a240479caf17c4c8d41a33a52786022d2cba0e4de411003a1'),
+    'iceland_zap_firmware': ('gen80200_zap.mbn', '6b2a536c005678d8acb283030a4edf694f0eb15130e16c9e818b52651905200d'),
 }
 
 

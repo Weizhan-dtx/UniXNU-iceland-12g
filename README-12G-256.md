@@ -63,7 +63,7 @@ bash scripts/12g/collect-device-info.sh --out my-tablet-info
 
 请重点核对并确认这四件事再进入刷机阶段：
 1. `ro.product.model` 是 `OPD2513`（国行）还是 `OPD2514`（海外版——本适配针对 `OPD2513` / `OP6547L1`）。
-2. `ro.boot.slot_suffix`（原厂 Android 活跃槽通常是 `_b`），以及 `_b` 槽 `boot` / `vendor_boot` 的重要性。
+2. `ro.boot.slot_suffix`（当前实机实测活跃槽为 **`_a`**，切勿刷写 `_a` 的 `boot`/`init_boot`/`vendor_boot`；`_b` 槽也存在有效 Android 镜像但刷前仍需核实状态）。
 3. UFS 逻辑扇区大小（应为 `4096`）和总扇区数（目标参考值 `61853696`）。**如果总扇区数不是 61853696，`board.toml` 和 plan-B 的固定 LBA 必须重新计算！**
 4. 实机 GPT 里是否已有 `unixnu` 标签分区、`userdata` 是否已缩小，以及 `rawdump` 等分区的实际起止 LBA（上游的 `rawdump` 校验假设在部分批次可能不同）。
 
@@ -89,7 +89,7 @@ inputs/touch-fw/FW_NT36536_HUAXING.img   # 自动在 /vendor/firmware、/odm/fir
 SHA256SUMS.txt
 manifest.json
 ```
-> 关于 GPU 固件哈希：仓库 `build-iceland-adreno840.py` 里的默认哈希来自社区 12+256 参考机 **`OPD2513_16.0.7.202`** 版本固件，不一定等于你平板上 ColorOS 版本的固件哈希。因此工作流默认开启 `allow_fw_mismatch = true`（打印你机器实际哈希并继续构建），首轮不会被哈希卡死；后续可把你自己机器的真实哈希写进 `EXPECTED_FIRMWARE` 收紧校验。
+> 关于 GPU 固件哈希：`build-iceland-adreno840.py` 里的默认 `EXPECTED_FIRMWARE` 哈希**已经实测固定为你这台平板（`OPD2513_11.C.18_1180_202612051604`）的真实固件哈希**（gmu `259c6a9f…`、sqe `cc4d4162…`、aqe `e5c3ac2a…`、zap `6b2a536c…`），触控固件实测来自 `/odm/firmware/tp/25926/FW_NT36536_HUAXING.img`。因此工作流默认**严格校验**（`allow_fw_mismatch` 默认 `false`）。若以后你给平板 OTA 升级了 ColorOS 版本导致固件更新，勾选 `allow_fw_mismatch = true` 就能继续构建并在 Summary 里看到新哈希。
 
 ---
 
@@ -150,7 +150,7 @@ git push -u origin main
 | `firmware_repo` | 空（默认当前仓库） | 填 `owner/私有固件仓库名` 可从另一个私有仓库的 Release 拉固件（配合 Secret `FIRMWARE_TOKEN` 使用）。 |
 | `firmware_url` | 空 | 如果固件在别处有带签名的临时 HTTPS 直链，填这个（优先级高于 Release tag，日志中会自动打码）。 |
 | `unique_chip_id` | `00000001` | 默认平台种子，设置了 Secret 时会被 Secret 覆盖。 |
-| `allow_fw_mismatch` | `true` | 首轮保持 `true`；对齐了你机器自己的固件哈希后可关掉做严格校验。 |
+| `allow_fw_mismatch` | `false` | 默认严格匹配你本机固件哈希；若 OTA 后固件变了再勾 `true` 放宽并在日志里看新哈希。 |
 | `data_seed_url` | 空 | 可选：填入之前某次构建产出并长期保存的 `data-seed.dbr` 下载 URL，强制复用旧种子（保持持久 Data 兼容）。 |
 | `build_userdata` | `false` | 是否额外构建 `SHNGROOT` 的 `userdata-root.img`（要额外拉取/解出约几十 GB 的系统卷镜像，并做 zstd 压缩）。首次试启动建议先 `false`，优先验证 `boot.img`。 |
 | `core_ref` / `sheng_ref` / `uefi_ref` / `xcode` | 已钉死的验证版本 | 排错迭代时一般保持默认，不要随便追新。 |
@@ -188,7 +188,7 @@ git push -u origin main
 这是核心通用生成器写死的分区名，**它不知道我们采用的是 plan-B 独立 `unixnu` 分区方案**。
 - `userdata-root.img`（`SHNGROOT` 格式，装的是 macOS OS/SystemOS/App 原始卷窗口）在 plan-B 下应该属于 **GPT 标签为 `unixnu` 的分区**，而**不是** Android 的 `userdata`（`sda15`）分区！
 - 如果直接执行 `fastboot flash userdata ...`，会把 macOS 根镜像写进 Android 的 `userdata`，**直接毁掉 Android 数据并可能破坏系统引导数据**。
-- 同样，**首次试机不要刷写 `boot_b`**（或你当前的活跃槽）。先在 Android 正常进入 fastboot 后用 `fastboot boot` 临时启动测试：
+- 同样，**首次试机不要刷写任何 `boot_*` / `vendor_boot_*` 分区**（你当前活跃槽是 `_a`，`_b` 也存有原厂/另一套 Android）。先在 Android 正常进入 fastboot 后用 `fastboot boot` 临时启动测试（不写入任何分区）：
 
 ```bash
 # 在 fastboot 模式下（建议先执行 fastboot getvar current-slot 确认当前槽）
