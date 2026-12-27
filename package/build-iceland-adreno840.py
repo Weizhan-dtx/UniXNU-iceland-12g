@@ -244,10 +244,12 @@ def main():
         fpath = fw_dir / fname
         require(fpath.is_file(), f'Missing GPU firmware: {fpath}')
         actual = sha(fpath)
-        if actual != expected_sha:/n            if os.environ.get('ICELAND_ALLOW_FW_MISMATCH') == '1':
+        if actual != expected_sha:
+            if os.environ.get('ICELAND_ALLOW_FW_MISMATCH') == '1':
                 print(f'WARNING: SHA-256 mismatch for {fname}: got {actual}, expected {expected_sha} '
                       f'(accepted because ICELAND_ALLOW_FW_MISMATCH=1)')
-            else:/n                require(False, f'SHA-256 mismatch for {fname}: got {actual}, want {expected_sha} '
+            else:
+                require(False, f'SHA-256 mismatch for {fname}: got {actual}, want {expected_sha} '
                                f'(set ICELAND_ALLOW_FW_MISMATCH=1 to accept this unit firmware)')
         size = fpath.stat().st_size
         fw_asm.append(

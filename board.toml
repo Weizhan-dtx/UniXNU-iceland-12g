@@ -175,6 +175,12 @@ skip_setup = true
 boot_shims = true
 trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
 
+[bootimg]
+# On the pinned core (484b8a6) payload compiles dts/iceland.dts to <work>/device-tree/hardware.dtb,
+# while cmd_bootimg only looks at board [bootimg] dtb (relative to ctx.tree = <work>/tree).
+# Point to it explicitly so plain `unixnu bootimg` and `unixnu release` find the compiled FDT.
+dtb = "../device-tree/hardware.dtb"
+
 [package]
 unixnu = "../UniXNU"
 
