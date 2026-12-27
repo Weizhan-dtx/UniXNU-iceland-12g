@@ -85,16 +85,9 @@ jobs:
     # macos-26 is the arm64 Apple-silicon runner line used by upstream UniXNU/.github/workflows/macos.yml.
     runs-on: macos-26
     timeout-minutes: 360
+    # Note: runner.* context is NOT available in job-level env; exported via $GITHUB_ENV in step "layout".
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ inputs.xcode }}.app/Contents/Developer
-      WORKSPACE_ROOT: ${{ runner.temp }}/iceland-ws
-      BOARD_DIR: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU-iceland-12g
-      CORE_DIR: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU
-      SHENG_DIR: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU-sheng
-      UEFI_DIR: ${{ runner.temp }}/iceland-uefi
-      UNIXNU_DEVICE: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU-iceland-12g
-      UNIXNU_UEFI: ${{ runner.temp }}/iceland-uefi
-      ICELAND_GPU_FW_DIR: ${{ runner.temp }}/iceland-ws/inputs/gpu-fw
       UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID || inputs.unique_chip_id }}
       LAB_USER: ${{ vars.UNIXNU_LAB_USER }}
     steps:
@@ -106,11 +99,26 @@ jobs:
       - name: Arrange the checkouts/<name> and inputs/ layout expected by board drivers
         run: |
           set -euo pipefail
+          export WORKSPACE_ROOT="$RUNNER_TEMP/iceland-ws"
+          export BOARD_DIR="$WORKSPACE_ROOT/checkouts/UniXNU-iceland-12g"
+          export CORE_DIR="$WORKSPACE_ROOT/checkouts/UniXNU"
+          export SHENG_DIR="$WORKSPACE_ROOT/checkouts/UniXNU-sheng"
+          export UEFI_DIR="$RUNNER_TEMP/iceland-uefi"
           mkdir -p "$WORKSPACE_ROOT/checkouts" "$WORKSPACE_ROOT/inputs/gpu-fw" "$WORKSPACE_ROOT/inputs/touch-fw"
           # Board drivers compute ws_root as (device/package).parents[2], so the board MUST sit at
           # <ws>/checkouts/<board> with sibling checkouts named exactly UniXNU and UniXNU-sheng.
           mv "$GITHUB_WORKSPACE" "$BOARD_DIR"
           mkdir -p "$GITHUB_WORKSPACE"
+          {
+            echo "WORKSPACE_ROOT=$WORKSPACE_ROOT"
+            echo "BOARD_DIR=$BOARD_DIR"
+            echo "CORE_DIR=$CORE_DIR"
+            echo "SHENG_DIR=$SHENG_DIR"
+            echo "UEFI_DIR=$UEFI_DIR"
+            echo "UNIXNU_DEVICE=$BOARD_DIR"
+            echo "UNIXNU_UEFI=$UEFI_DIR"
+            echo "ICELAND_GPU_FW_DIR=$WORKSPACE_ROOT/inputs/gpu-fw"
+          } >> "$GITHUB_ENV"
           echo "board_dir=$BOARD_DIR" >> "$GITHUB_OUTPUT"
         id: layout
 
