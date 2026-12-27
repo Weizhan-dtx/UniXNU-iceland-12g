@@ -119,45 +119,37 @@ def build_touch_objects(
         '#define TARGET_OS_OSX 1\n'
     )
 
-    # Copy graphics headers (IOGraphicsTypes.h and sibling headers it may include).
-    gfx_src_dirs = [
-        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers/IOKit/graphics',
-        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Headers/IOKit/graphics',
-        macos_sdk / 'System/Library/Frameworks/IOKit.framework/Headers/graphics',
-        (Path(sdk) / 'System/Library/Frameworks/Kernel.framework/Headers/IOKit/graphics') if sdk else Path('/nonexistent'),
-        tree / '.cache/fakeroot/System/Library/Frameworks/Kernel.framework/Versions/A/Headers/IOKit/graphics',
-    ]
-    gfx_src = next((d for d in gfx_src_dirs if d.is_dir() and (d / 'IOGraphicsTypes.h').is_file()), None)
-    require(gfx_src is not None, f'IOGraphicsTypes.h not found in {[str(d) for d in gfx_src_dirs]}')
+    # Copy ONLY IOGraphicsTypes.h (its includes are kernel headers <IOKit/IOTypes.h> and <IOKit/IOKitKeys.h>).
+    # Never add macOS SDK include dirs to -idirafter: IOHIDDescriptorParser.h has
+    # `#if __has_include(<MacTypes.h>)` which would then pull userland MacTypes.h and clash with XNU OSTypes.h.
+    gfx_hdr = next((p for p in (
+        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers/IOKit/graphics/IOGraphicsTypes.h',
+        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Headers/IOKit/graphics/IOGraphicsTypes.h',
+        macos_sdk / 'System/Library/Frameworks/IOKit.framework/Headers/graphics/IOGraphicsTypes.h',
+        (Path(sdk) / 'System/Library/Frameworks/Kernel.framework/Headers/IOKit/graphics/IOGraphicsTypes.h') if sdk else Path('/nonexistent'),
+    ) if p.is_file()), None)
+    require(gfx_hdr is not None, 'IOGraphicsTypes.h not found in macOS/kernel SDK')
     gfx_dst = hid_inc / 'IOKit/graphics'
     gfx_dst.mkdir(parents=True, exist_ok=True)
-    for h in sorted(gfx_src.glob('*.h')):
-        if not (gfx_dst / h.name).exists():
-            shutil.copyfile(h, gfx_dst / h.name)
+    shutil.copyfile(gfx_hdr, gfx_dst / 'IOGraphicsTypes.h')
 
-    sdk_kernel_hdr = next((d for d in [
-        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers',
-        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Headers',
-    ] if d.is_dir()), tree / '.cache/fakeroot/System/Library/Frameworks/Kernel.framework/Versions/A/Headers')
-    sdk_usr_hdr = tree / '.cache/fakeroot/usr/include'
-    hid_cflags = [
+    # Kernel-native IOKitKeys.h fallback from assembled XNU source if not in recipe EXPORT_HDRS.
+    for k_src in (
+        tree / 'iokit/IOKit/IOKitKeys.h',
+        tree / '.cache/xnu-work/iokit/IOKit/IOKitKeys.h',
+    ):
+        if k_src.is_file():
+            shutil.copyfile(k_src, hid_inc / 'IOKit/IOKitKeys.h')
+            break
+
+    hid_cflags = (
         '-DNATIVE_HID_SOURCE_API=1',
         '-include', str(tc_osx_wrapper),
         '-I', str(hid_inc),
         '-I', str(touch_dir),
-        '-idirafter', str(sdk_kernel_hdr),
-        '-idirafter', str(sdk_usr_hdr),
         '-Wno-deprecated-enum-enum-conversion',
-    ]
-    for extra_inc in (
-        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Headers',
-        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers',
-        macos_sdk / 'usr/include',
-    ):
-        if extra_inc.is_dir() and str(extra_inc) not in hid_cflags:
-            hid_cflags += ['-idirafter', str(extra_inc)]
-    hid_cflags = tuple(hid_cflags)
-
+        '-Wno-unknown-warning-option',
+    )
     hid_obj = touch_out / 'NativeHidInput.o'
     compile_cpp(sheng_hid, hid_obj, hid_cflags)
 
