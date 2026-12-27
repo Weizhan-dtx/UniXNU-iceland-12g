@@ -91,68 +91,48 @@ def build_touch_objects(
             target_h = dst / h.name
             if not target_h.exists():
                 shutil.copyfile(h, target_h)
-    macos_sdk_env = os.environ.get('ICELAND_MACOS_SDK')
-    # IOGraphics / Kernel.framework headers with Versions/A layout come from the macOS SDK on the runner.
-    if macos_sdk_env:
-        macos_sdk = Path(macos_sdk_env)
-    else:
-        macos_sdk = Path(subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip())
+    # Exact official compile recipe from core scripts/build-sheng-source-drivers.py + prepare-storage-headers.py
+    # (verified on UniXNU-sheng macOS: public IOHIDFamily headers first, SDK Kernel.framework via -idirafter,
+    # TargetConditionals.h from macOS SDK without TARGET_OS_OSX override, NO usr/include on search path).
+    macos_sdk = Path(subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip())
+    tc_sdk_hdr = macos_sdk / 'usr/include/TargetConditionals.h'
+    require(tc_sdk_hdr.is_file(), f'Missing SDK TargetConditionals.h: {tc_sdk_hdr}')
+    shutil.copyfile(tc_sdk_hdr, hid_inc / 'TargetConditionals.h')
 
-    # Ensure TargetConditionals.h is always resolvable from hid_inc.
-    tc_candidates = [
-        macos_sdk / 'usr/include/TargetConditionals.h',
-        (Path(sdk) / 'usr/include/TargetConditionals.h') if sdk else Path('/nonexistent'),
-        tree / '.cache/fakeroot/usr/include/TargetConditionals.h',
-        tree / 'scripts/linux/TargetConditionals.h',
-    ]
-    tc_src = next((p for p in tc_candidates if p.is_file()), None)
-    require(tc_src is not None, f'No TargetConditionals.h found in {[str(p) for p in tc_candidates]}')
-    shutil.copyfile(tc_src, hid_inc / 'TargetConditionals.h')
+    sdk_kernel = macos_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers'
+    require(sdk_kernel.is_dir(), f'Missing SDK Kernel.framework headers: {sdk_kernel}')
+    includes = ['-I', str(hid_inc), '-idirafter', str(sdk_kernel)]
 
-    # Kernel recipe targets arm64e-apple-ios, but IOHID vtable ABI for macOS needs TARGET_OS_OSX=1.
-    tc_osx_wrapper = touch_out / 'touch-tc-osx.h'
-    tc_osx_wrapper.write_text(
-        '#include <TargetConditionals.h>\n'
-        '#ifdef TARGET_OS_OSX\n'
-        '#undef TARGET_OS_OSX\n'
-        '#endif\n'
-        '#define TARGET_OS_OSX 1\n'
-    )
-
-    # Copy ONLY IOGraphicsTypes.h (its includes are kernel headers <IOKit/IOTypes.h> and <IOKit/IOKitKeys.h>).
-    # Never add macOS SDK include dirs to -idirafter: IOHIDDescriptorParser.h has
-    # `#if __has_include(<MacTypes.h>)` which would then pull userland MacTypes.h and clash with XNU OSTypes.h.
-    gfx_hdr = next((p for p in (
-        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers/IOKit/graphics/IOGraphicsTypes.h',
-        macos_sdk / 'System/Library/Frameworks/Kernel.framework/Headers/IOKit/graphics/IOGraphicsTypes.h',
-        macos_sdk / 'System/Library/Frameworks/IOKit.framework/Headers/graphics/IOGraphicsTypes.h',
-        (Path(sdk) / 'System/Library/Frameworks/Kernel.framework/Headers/IOKit/graphics/IOGraphicsTypes.h') if sdk else Path('/nonexistent'),
-    ) if p.is_file()), None)
-    require(gfx_hdr is not None, 'IOGraphicsTypes.h not found in macOS/kernel SDK')
-    gfx_dst = hid_inc / 'IOKit/graphics'
-    gfx_dst.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(gfx_hdr, gfx_dst / 'IOGraphicsTypes.h')
-
-    # Kernel-native IOKitKeys.h fallback from assembled XNU source if not in recipe EXPORT_HDRS.
-    for k_src in (
-        tree / 'iokit/IOKit/IOKitKeys.h',
-        tree / '.cache/xnu-work/iokit/IOKit/IOKitKeys.h',
-    ):
-        if k_src.is_file():
-            shutil.copyfile(k_src, hid_inc / 'IOKit/IOKitKeys.h')
-            break
-
-    hid_cflags = (
-        '-DNATIVE_HID_SOURCE_API=1',
-        '-include', str(tc_osx_wrapper),
-        '-I', str(hid_inc),
-        '-I', str(touch_dir),
-        '-Wno-deprecated-enum-enum-conversion',
-        '-Wno-unknown-warning-option',
-    )
+    recipe_path = tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'
+    record = json.loads(recipe_path.read_text().strip().rstrip(','))
+    arguments = record['arguments']
+    command = [arguments[0], *includes]
+    index = 1
+    replaced = False
+    while index < len(arguments):
+        value = arguments[index]
+        if value == record['file']:
+            command.append(str(sheng_hid))
+            replaced = True
+        elif value == '-o':
+            command.extend(['-o', str(touch_out / 'NativeHidInput.o')])
+            index += 1
+        elif value in ('-MF', '-MT', '-MQ', '-MJ'):
+            index += 1
+        elif value in ('-MD', '-MMD', '-MP'):
+            pass
+        elif value == '-Xclang' and arguments[index + 1].startswith('-W'):
+            index += 1
+        elif not value.startswith('-W'):
+            command.append(value)
+        index += 1
+    require(replaced, 'Kernel compilation record lacks source file argument')
+    command += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-c99-designator',
+                '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-Wno-unnecessary-virtual-specifier',
+                '-Wno-unknown-warning-option', '-mgeneral-regs-only']
+    command += ['-I', str(tree / '.cache/xnu-work/osfmk'), '-DNATIVE_HID_SOURCE_API=1']
     hid_obj = touch_out / 'NativeHidInput.o'
-    compile_cpp(sheng_hid, hid_obj, hid_cflags)
-
+    run(command, cwd=record['directory'])
     hid_bindings = {n: int(v, 16) + slide for n, v in hid_abi['bindings'].items()}
     by_div = {}
     for i, (_, d) in enumerate(hid_slots):
