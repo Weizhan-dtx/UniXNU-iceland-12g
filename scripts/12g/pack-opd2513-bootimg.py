@@ -100,14 +100,17 @@ def main():
         dtb = core_bootimg.patch_dtb(dtb_raw, nodes, scratch)
 
         # Include the appended trailer inside the ARM64 header image_size so ABL copies the whole span.
+        fd_bytes = fd_path.read_bytes()
+        if size is not None and len(fd_bytes) != size:
+            raise SystemExit(f'firmware volume is {len(fd_bytes):#x} bytes, config says {size:#x}')
         kernel_blob = bytearray(shim)
         orig_image_size = struct.unpack_from('<Q', kernel_blob, 16)[0]
         fat_padded = fat + b'\0' * ((-len(fat)) & 0xFFF)
         trailer = struct.pack('<QQ', MAGIC_U64, len(fat_padded)) + fat_padded
-        new_image_size = len(kernel_blob) + len(fd) + len(trailer)
+        new_image_size = len(kernel_blob) + len(fd_bytes) + len(trailer)
         struct.pack_into('<Q', kernel_blob, 16, new_image_size)
         shim = bytes(kernel_blob)
-        combined = shim + fd + trailer
+        combined = shim + fd_bytes + trailer
 
         header_version = int(image_cfg.get('header_version', 4))
         pagesize = int(image_cfg.get('pagesize', 4096))
@@ -128,7 +131,7 @@ def main():
                 cmd += [f'--{key}', str(image_cfg[key])]
         subprocess.run(cmd, check=True)
 
-        verify_embedded(out.read_bytes(), shim, fd.read_bytes(), fat_padded, dtb, pagesize, header_version, compression)
+        verify_embedded(out.read_bytes(), shim, fd_bytes, fat_padded, dtb, pagesize, header_version, compression)
 
     import hashlib
     digest = hashlib.sha256(out.read_bytes()).hexdigest()
@@ -144,8 +147,8 @@ def main():
         'fat_padded_bytes': len(fat_padded),
         'image_size_field_before': orig_image_size,
         'image_size_field_after': new_image_size,
-        'trailer_offset_from_payload': len(fd),
-        'fd_sha256': hashlib.sha256(fd.read_bytes()).hexdigest(),
+        'trailer_offset_from_payload': len(fd_bytes),
+        'fd_sha256': hashlib.sha256(fd_bytes).hexdigest(),
         'payload_sha256': hashlib.sha256(fat).hexdigest(),
         'hardware_tested': False,
     }
