@@ -1,0 +1,18 @@
+name: Test COS PUT from runner
+on:
+  workflow_dispatch:
+    inputs:
+      put_url:
+        required: true
+        type: string
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - name: PUT 128 MiB to COS
+        env:
+          PUT_URL: ${{ inputs.put_url }}
+        run: |
+          head -c 134217728 /dev/urandom > /tmp/t128.bin
+          curl -sS -o /tmp/put.out -w 'http=%{http_code} speed=%{speed_upload} time=%{time_total}
+' -X PUT -H 'Content-Type: application/octet-stream' -H 'Content-Length: 134217728' --data-binary @/tmp/t128.bin "$PUT_URL"
