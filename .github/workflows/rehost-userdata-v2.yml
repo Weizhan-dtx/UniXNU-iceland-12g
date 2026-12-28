@@ -1,0 +1,65 @@
+name: Rehost userdata 512MiB chunks v2
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  rehost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Download artifact fast with aria2 and split 512MiB chunks
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aria2
+          mkdir -p art re
+          URL=$(gh api repos/Weizhan-dtx/UniXNU-iceland-12g/actions/artifacts/18055838671/zip -i 2>/dev/null | grep -i '^location:' | sed 's/^[Ll]ocation: //' | tr -d '\r')
+          if [ -z "$URL" ]; then
+            URL=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/Weizhan-dtx/UniXNU-iceland-12g/actions/artifacts/18055838671/zip)
+          fi
+          echo "SAS host: $(echo "$URL" | cut -d/ -f3)"
+          aria2c -x 16 -s 16 -k 8M --max-tries=10 --retry-wait=2 --file-allocation=none -o artifact.zip "$URL"
+          unzip -o -q artifact.zip -d art
+          ls -lh art
+          cat art/userdata-root.img.zst.part-* > re/userdata-root.img.zst
+          ZSHA=$(sha256sum re/userdata-root.img.zst | awk '{print $1}')
+          echo "full zst sha256: $ZSHA"
+          echo "$ZSHA  userdata-root.img.zst" > re/FULL-ZST-SHA256.txt
+          cp art/userdata-root.json re/userdata-root.json
+          split -b 512m -d -a 2 re/userdata-root.img.zst re/unixnu512.part-
+          rm -f re/userdata-root.img.zst
+          (cd re && sha256sum unixnu512.part-* > CHUNK-SHA256.txt)
+          ls -lh re
+
+      - name: Create Release and upload chunks with per-file retry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="unixnu-zst-v2"
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh api -X DELETE repos/Weizhan-dtx/UniXNU-iceland-12g/git/refs/tags/$TAG 2>/dev/null || true
+          gh release create "$TAG" --repo Weizhan-dtx/UniXNU-iceland-12g --title "OPD2513 SHNGROOT 512MiB chunks v2" --notes "512 MiB chunks of userdata-root.img.zst from run 52303290060 (commit 38f09174). Verify CHUNK-SHA256.txt and FULL-ZST-SHA256.txt."
+          gh release upload "$TAG" re/CHUNK-SHA256.txt re/FULL-ZST-SHA256.txt re/userdata-root.json --repo Weizhan-dtx/UniXNU-iceland-12g --clobber
+
+          up_one() {
+            f="$1"
+            for try in 1 2 3 4 5 6 7 8; do
+              echo "uploading $(basename "$f") attempt $try"
+              if gh release upload "$TAG" "$f" --repo Weizhan-dtx/UniXNU-iceland-12g --clobber; then
+                echo "DONE $(basename "$f")"
+                return 0
+              fi
+              sleep 5
+            done
+            echo "FAILED PERMANENTLY: $f"
+            return 1
+          }
+          export -f up_one
+          export TAG
+          ls re/unixnu512.part-* | xargs -P 3 -n 1 bash -c 'up_one "$@"' _
+          echo "ALL CHUNKS UPLOADED"
+          gh release view "$TAG" --repo Weizhan-dtx/UniXNU-iceland-12g --json assets --jq '.assets[] | "\(.name) \(.size)"'
