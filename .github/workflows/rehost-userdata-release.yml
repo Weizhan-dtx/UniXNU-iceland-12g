@@ -1,0 +1,36 @@
+name: Rehost userdata zst chunks to Release
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  rehost:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact in cloud and split into <2 GiB release chunks
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p art re
+          gh run download 52303290060 --repo Weizhan-dtx/UniXNU-iceland-12g --name iceland-12g-userdata-37-1 --dir art
+          ls -lh art
+          cat art/userdata-root.img.zst.part-* > re/userdata-root.img.zst
+          sha256sum re/userdata-root.img.zst
+          cp art/userdata-root.json re/userdata-root.json
+          cp art/SHA256SUMS.txt re/SHA256SUMS-artifact.txt || true
+          rm -rf art
+          split -b 1800m -d -a 2 re/userdata-root.img.zst re/unixnu-zst.part-
+          rm -f re/userdata-root.img.zst
+          cd re
+          sha256sum unixnu-zst.part-* > RELEASE-SHA256SUMS.txt
+          ls -lh
+      - name: Create GitHub Release and upload chunks
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="unixnu-img-52303290060"
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" --repo Weizhan-dtx/UniXNU-iceland-12g --title "OPD2513 SHNGROOT unixnu image (run 52303290060)" --notes "Re-hosted 1800 MiB chunks of userdata-root.img.zst from run 52303290060 (commit 38f09174). Verify with RELEASE-SHA256SUMS.txt and userdata-root.json."
+          gh release upload "$TAG" re/* --repo Weizhan-dtx/UniXNU-iceland-12g
