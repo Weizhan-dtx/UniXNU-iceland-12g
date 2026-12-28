@@ -1,0 +1,23 @@
+name: Build f2fs-shrink (aarch64 static)
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/dual_sys
+      - name: Cross compile static f2fs-shrink
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu
+          aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror scripts/dual_sys/f2fs-shrink.c -o f2fs-shrink
+          file f2fs-shrink
+          aarch64-linux-gnu-strip f2fs-shrink
+          sha256sum f2fs-shrink
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f2fs-shrink-aarch64-static
+          path: f2fs-shrink
+          retention-days: 7
