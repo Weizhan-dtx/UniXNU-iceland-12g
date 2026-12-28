@@ -98,16 +98,19 @@ jobs:
               return None
 
           def push_status():
-              data = {'manifest': status['manifest'], 'done': done, 'last_note': time.strftime('%H:%M:%S'), 'pending_count': len(manifest) - len(done)}
-              raw = json.dumps(data).encode()
-              ep = 'repos/' + REPO + '/contents/work/relay-status.json'
-              cur = gh_api(ep + '?ref=relay-status')
-              sha = cur.get('sha') if isinstance(cur, dict) and 'sha' in cur else None
-              payload = {'message': f'relay status {len(done)}/{len(manifest)}', 'branch': 'relay-status',
-                         'content': base64.b64encode(raw).decode()}
-              if sha:
-                  payload['sha'] = sha
-              gh_api(ep, 'PUT', payload)
+              try:
+                  data = {'manifest': status['manifest'], 'done': done, 'last_note': time.strftime('%H:%M:%S'), 'pending_count': len(manifest) - len(done)}
+                  raw = json.dumps(data).encode()
+                  ep = 'repos/' + REPO + '/contents/work/relay-status.json'
+                  cur = gh_api(ep + '?ref=relay-status')
+                  sha = cur.get('sha') if isinstance(cur, dict) and 'sha' in cur else None
+                  payload = {'message': f'relay status {len(done)}/{len(manifest)}', 'branch': 'relay-status',
+                             'content': base64.b64encode(raw).decode()}
+                  if sha:
+                      payload['sha'] = sha
+                  gh_api(ep, 'PUT', payload)
+              except Exception as e:
+                  print('push_status err', e, flush=True)
 
           push_status()
 
@@ -116,59 +119,81 @@ jobs:
               c = manifest[name]
               path = 'work/' + name
               url = bytes.fromhex(task['uploadUrl_hex']).decode()
-              for attempt in range(3):
-                  # check expiry
+              furl = url.split('?')[0].replace('.cos.accelerate.myqcloud.com', '.cos.ap-guangzhou.myqcloud.com')
+              for attempt in range(2):
                   try:
                       import urllib.parse
                       qs = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
                       end_t = int(qs.get('q-sign-time', ['0;0'])[0].split(';')[1])
-                      if time.time() > end_t - 12:
+                      if time.time() > end_t - 20:
                           return (name, False, 'url_expired')
                   except Exception:
                       pass
-                  cmd = ['curl', '-sS', '-o', '/tmp/put_err_' + name, '-w', '%{http_code}',
-                         '-X', 'PUT', '-H', 'Content-Type: application/octet-stream',
-                         '-H', f"Content-Length: {c['size']}", '--data-binary', '@' + path, url]
-                  r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-                  code = (r.stdout or '').strip()
+                  try:
+                      cmd = ['curl', '-sS', '-o', '/tmp/put_err_' + name, '-w', '%{http_code}',
+                             '-X', 'PUT', '-H', 'Content-Type: application/octet-stream',
+                             '-H', f"Content-Length: {c['size']}", '--data-binary', '@' + path, url]
+                      r = subprocess.run(cmd, capture_output=True, text=True, timeout=280)
+                      code = (r.stdout or '').strip()
+                  except Exception as e:
+                      code = 'exc:' + str(e)[:40]
                   print(f'PUT {name} attempt {attempt} http={code} time={round(time.time(),1)}', flush=True)
                   if code == '200':
-                      # build non-accelerate final URL
-                      furl = task['finalUrl'].replace('.cos.accelerate.myqcloud.com', '.cos.ap-guangzhou.myqcloud.com')
                       return (name, True, furl)
-                  time.sleep(3)
+                  time.sleep(2)
               return (name, False, 'put_failed')
 
           last_push = 0
           t_start = time.time()
           while time.time() - t_start < 2 * 3600:
-              t = gh_api('repos/' + REPO + '/contents/work/relay-tasks.json?ref=relay-tasks')
-              tasks_list = []
-              if isinstance(t, dict) and 'content' in t:
-                  try:
-                      data = json.loads(base64.b64decode(t['content']))
-                      tasks_list = data.get('tasks', [])
-                  except Exception as e:
-                      print('parse tasks err', e, flush=True)
-              pending_tasks = [x for x in tasks_list if x['name'] in manifest and x['name'] not in done and x.get('uploadUrl')]
-              if pending_tasks:
-                  with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
-                      futs = {ex.submit(put_one, x): x for x in pending_tasks}
-                      for f in concurrent.futures.as_completed(futs):
-                          name, ok, info = f.result()
-                          if ok:
-                              done[name] = info
-                              print(f'DONE {name} ({len(done)}/{len(manifest)}) -> {info}', flush=True)
-                          else:
-                              print(f'NOT DONE {name}: {info}', flush=True)
-                  push_status()
-                  last_push = time.time()
-              if len(done) == len(manifest):
-                  push_status()
-                  print('ALL 62 CHUNKS UPLOADED TO COS!', flush=True)
-                  break
-              if time.time() - last_push > 60:
-                  push_status()
-                  last_push = time.time()
-              time.sleep(8)
+              try:
+                  t = gh_api('repos/' + REPO + '/contents/work/relay-tasks.json?ref=relay-tasks')
+                  tasks_list = []
+                  if isinstance(t, dict) and 'content' in t:
+                      try:
+                          data = json.loads(base64.b64decode(t['content']))
+                          tasks_list = data.get('tasks', [])
+                      except Exception as e:
+                          print('parse tasks err', e, flush=True)
+                  changed = False
+                  for x in tasks_list:
+                      if x.get('name') in manifest and x['name'] not in done and x.get('already_done_url'):
+                          done[x['name']] = x['already_done_url']
+                          changed = True
+                  if changed:
+                      push_status()
+                      last_push = time.time()
+                  seen = set()
+                  pending_tasks = []
+                  for x in tasks_list:
+                      n = x.get('name')
+                      if n in manifest and n not in done and x.get('uploadUrl_hex') and n not in seen:
+                          seen.add(n)
+                          pending_tasks.append(x)
+                  if pending_tasks:
+                      print(f'Starting batch of {len(pending_tasks)} PUTs', flush=True)
+                      with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
+                          futs = {ex.submit(put_one, x): x for x in pending_tasks}
+                          for f in concurrent.futures.as_completed(futs):
+                              try:
+                                  name, ok, info = f.result()
+                                  if ok:
+                                      done[name] = info
+                                      print(f'DONE {name} ({len(done)}/{len(manifest)}) -> {info}', flush=True)
+                                  else:
+                                      print(f'NOT DONE {name}: {info}', flush=True)
+                              except Exception as e:
+                                  print('future err', e, flush=True)
+                              push_status()
+                      last_push = time.time()
+                  if len(done) == len(manifest):
+                      push_status()
+                      print('ALL 62 CHUNKS UPLOADED TO COS!', flush=True)
+                      break
+                  if time.time() - last_push > 60:
+                      push_status()
+                      last_push = time.time()
+              except Exception as e:
+                  print('loop err', e, flush=True)
+              time.sleep(6)
           PY
