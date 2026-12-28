@@ -10,13 +10,13 @@ kit = "iceland"
 
 [userdata]
 # 12GB+256GB unit (SAMSUNG KLUEG4RHKF-F0H1, 61,853,696 x 4096 B sectors, lastUsable LBA 61853690):
-# plan-B dual boot -- Android userdata (sda15) shrunk to 4444908..39833594 (135.0 GiB),
-# macOS unixnu partition 39833595..61853690 (84.0 GiB).
+# plan-B dual boot -- Android userdata (sda15) shrunk to 4444908..39833343 (135.0 GiB),
+# macOS unixnu partition (sda16, GPT index 16) 39833344..61853439 (84.0 GiB exact, 1 MiB aligned end).
 # The XNU kernel (iceland-dynamic-unixnu-gpt.patch) locates the partition at runtime by GPT
 # label "unixnu" and validates bounds against LBA 1 usable limits; [userdata] LBA values below
 # are used for offline userdata image sizing/metadata and must match the target plan-B GPT.
-first_lba = 39833595
-last_lba = 61853690
+first_lba = 39833344
+last_lba = 61853439
 lba_bytes = 4096
 
 [components]
