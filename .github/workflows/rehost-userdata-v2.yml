@@ -1,4 +1,4 @@
-name: Rehost userdata 512MiB chunks v2
+name: Rehost userdata 512MiB chunks v3
 on:
   workflow_dispatch:
 permissions:
@@ -13,16 +13,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq aria2
           mkdir -p art re
-          URL=$(gh api repos/Weizhan-dtx/UniXNU-iceland-12g/actions/artifacts/18055838671/zip -i 2>/dev/null | grep -i '^location:' | sed 's/^[Ll]ocation: //' | tr -d '\r')
-          if [ -z "$URL" ]; then
-            URL=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/Weizhan-dtx/UniXNU-iceland-12g/actions/artifacts/18055838671/zip)
-          fi
-          echo "SAS host: $(echo "$URL" | cut -d/ -f3)"
-          aria2c -x 16 -s 16 -k 8M --max-tries=10 --retry-wait=2 --file-allocation=none -o artifact.zip "$URL"
-          unzip -o -q artifact.zip -d art
+          gh run download 52303290060 --repo Weizhan-dtx/UniXNU-iceland-12g --name iceland-12g-userdata-37-1 --dir art
           ls -lh art
           cat art/userdata-root.img.zst.part-* > re/userdata-root.img.zst
           ZSHA=$(sha256sum re/userdata-root.img.zst | awk '{print $1}')
