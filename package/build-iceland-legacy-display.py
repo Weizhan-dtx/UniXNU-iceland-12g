@@ -200,7 +200,8 @@ def main():
         pkg, pkg / 'common', pkg / 'touch', pkg / 'audio', pkg / 'video',
         pkg / 'power', pkg / 'dp', pkg / 'camera', pkg / 'usb', pkg / 'wifi',
         pkg / 'bluetooth', pkg / 'acm',
-    ], label='legacy-display')
+    ], label='legacy-display',
+       bridge_c_path=(tree / 'build/native-legacy-display/c_ptrauth_bridges_legacy.c'))
 
     objcopy = shutil.which('llvm-objcopy') or ('/opt/homebrew/opt/llvm/bin/llvm-objcopy' if Path('/opt/homebrew/opt/llvm/bin/llvm-objcopy').is_file() else '/opt/unixnu-linux/llvm/bin/llvm-objcopy')
     recipe_path = tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'
@@ -729,6 +730,12 @@ extern "C" volatile uint32_t native_ufs_dpu_state = 0;
     # 7. Archive into libNativeLegacyDisplay.late.a + emit build-report.json
     archive = out / 'libNativeLegacyDisplay.late.a'
     archive.unlink(missing_ok=True)
+    cb_bridge_obj = None
+    cb_bridge_src = out / 'c_ptrauth_bridges_legacy.c'
+    if cb_bridge_src.is_file() and cb_bridge_src.stat().st_size:
+        cb_bridge_obj = out / 'c_ptrauth_bridges_legacy.o'
+        sheng_pkg_inc = ws_root / 'checkouts/UniXNU-sheng/package'
+        compile_c(cb_bridge_src, cb_bridge_obj, ('-I', str(sheng_pkg_inc)))
     archive_objs = [
         disp_late, out / 'original-bindings.o', out / 'original-addresses.o',
         out / 'IcelandLegacyDisplayProbe.o', out / 'IcelandDpuDirect.o', out / 'LegacyDisplaySupport27.o', gop_late,
@@ -736,6 +743,7 @@ extern "C" volatile uint32_t native_ufs_dpu_state = 0;
         aes_late, out / 'aes-bindings.o', out / 'aes-addresses.o', out / 'SoftwareAesProbe.o',
         eth_late, eth_out / 'eth-bindings.o', eth_out / 'eth-addresses.o',
         soft_gpu_obj, link_stubs_obj,
+        *([cb_bridge_obj] if cb_bridge_obj else []),
         *touch_objs,
         *usb_objs,
         *audio_objs,

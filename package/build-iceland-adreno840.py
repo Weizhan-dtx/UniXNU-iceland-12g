@@ -162,9 +162,11 @@ def main():
     fw_dir = Path(os.environ.get('ICELAND_GPU_FW_DIR', str(default_fw_dir)))
 
     # Unify C-kit callback ptrauth schemas with C++ callers before compiling anything.
-    annotate_c_abi_headers([smmu_dir, fw_kit_dir, pm4_dir, a840_dir], label='adreno840')
-
     out = tree / 'build/adreno740'
+    bridge_c_src = out / 'c_ptrauth_bridges_adreno.c'
+    annotate_c_abi_headers([smmu_dir, fw_kit_dir, pm4_dir, a840_dir], label='adreno840',
+                           bridge_c_path=bridge_c_src)
+
     objs_dir = out / 'objs'
     objs_dir.mkdir(parents=True, exist_ok=True)
 
@@ -298,6 +300,10 @@ def main():
         dst = objs_dir / (src.stem + '.o')
         compile_c(src, dst)
         objects.append(dst)
+    if bridge_c_src.is_file() and bridge_c_src.stat().st_size:
+        bridge_obj = objs_dir / 'c_ptrauth_bridges_adreno.o'
+        compile_c(bridge_c_src, bridge_obj, ('-I', str(fw_kit_dir)))
+        objects.append(bridge_obj)
 
     # 3. Compile upstream UniXNU Adreno740 runtime + A8XX overrides + IcelandGpuPower
     cpp_sources = [
