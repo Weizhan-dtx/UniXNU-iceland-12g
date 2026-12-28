@@ -187,6 +187,13 @@ jobs:
           git -C "$CORE_DIR" checkout --detach "$CORE_REF"
           git -C "$CORE_DIR" submodule update --init --recursive -- drivers/DarwinBoot drivers/QcomGeniSpi
 
+          # OPD2513: UniXNURamDiskDxe unconditionally reads hardcoded mailbox 0xA70FF000, which
+          # is unmapped on OPD2513 and causes a synchronous data abort at entry. Patch it to use
+          # /chosen linux,initrd-start/end directly (populated by OnePlus ABL from boot.img ramdisk).
+          git -C "$CORE_DIR" apply --check "$BOARD_DIR/patches/core/unixnuramdisk-skip-mailbox.patch"
+          git -C "$CORE_DIR" apply "$BOARD_DIR/patches/core/unixnuramdisk-skip-mailbox.patch"
+          echo "OPD2513 UniXNURamDiskDxe mailbox guard patch applied on core $CORE_REF"
+
           git clone --no-tags https://github.com/UniXNU/UniXNU-sheng.git "$SHENG_DIR"
           git -C "$SHENG_DIR" checkout --detach "$SHENG_REF"
           git -C "$SHENG_DIR" submodule update --init --recursive -- \
