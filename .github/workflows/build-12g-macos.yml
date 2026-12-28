@@ -192,6 +192,18 @@ jobs:
           git -C "$SHENG_DIR" submodule update --init --recursive -- \
             drivers/Ath12kWifi drivers/ShengHidInput drivers/QcaBluetooth drivers/QcomDwc3 drivers/QcomIris
 
+          # QcomIris gitignores deps/ rather than storing it as a gitlink; run its official SHA-256-pinned fetch tool.
+          for attempt in 1 2 3; do
+            if python3 "$SHENG_DIR/drivers/QcomIris/tools/fetch-sources.py"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::QcomIris tools/fetch-sources.py failed after 3 attempts"
+              exit 1
+            fi
+            sleep 10
+          done
+
           git clone --no-tags https://github.com/UniXNU/uefi-iceland.git "$UEFI_DIR"
           git -C "$UEFI_DIR" checkout --detach "$UEFI_REF"
           git -C "$UEFI_DIR" apply --check "$BOARD_DIR/patches/uefi/uefi-iceland-12gb.patch"
