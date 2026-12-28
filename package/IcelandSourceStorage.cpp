@@ -209,6 +209,13 @@ const OSMetaClass *native_source_storage_parent(void)
     return g_storage_parent;
 }
 
+/* The UniXNU Adreno740 kit (NativeAdrenoPublish runCore) calls the sheng AMP scheduler's
+ * GPU-client note hook. iceland has no AMP scheduler patch, so provide the no-op it links
+ * against (a scheduling hint only; the thread keeps its normal priority). */
+void sheng_sched_note_gpu_client_thread(void)
+{
+}
+
 /* --- Verified Root / SystemOS / App authorization hooks expected by XNU patches --- */
 int native_verified_block_root_authorized(dev_t device)
 {
@@ -326,6 +333,23 @@ int native_ufs_store_read(uint64_t block, uint32_t count, void *dst)
     int r = opd_ufs_unixnu_read(g_data_store_rel_lba + block, count, dst);
     iceland_ufs_io_unlock();
     return r == 0 ? 1 : 0;
+}
+
+/* Batched run reader (weak_import in NativeRamBlock.cpp StoreOps::readv). The iceland UFS store
+ * serializes window I/O under iceland_ufs_io_lock, so iterate runs through native_ufs_store_read.
+ * Layout matches ShengUfs NativeUfsStoreRun and NativeRamBlock's struct of the same name. */
+struct IcelandUfsStoreRun { uint64_t rel; uint32_t blocks; void *dst; };
+int native_ufs_store_readv(const IcelandUfsStoreRun *runs, uint32_t count)
+{
+    if (!runs || count == 0 || count > 16) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!native_ufs_store_read(runs[i].rel, runs[i].blocks, runs[i].dst)) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 int native_ufs_store_write(uint64_t block, uint32_t count, const void *src)

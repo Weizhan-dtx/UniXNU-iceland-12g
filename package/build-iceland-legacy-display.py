@@ -622,6 +622,11 @@ extern "C" volatile uint32_t native_ufs_dpu_state = 0;
     soft_gpu_obj = out / 'NativeSoftGpu.o'
     compile_cpp(soft_gpu_src, soft_gpu_obj)
 
+    # 6b-link. Static-link definitions for optional weak_import hooks (ArmCpu / AKS)
+    link_stubs_src = pkg / 'link-stubs.cpp'
+    link_stubs_obj = out / 'link-stubs.o'
+    compile_cpp(link_stubs_src, link_stubs_obj)
+
     # 6c. OPD2513 NT36536 SPI Touch + IOHIDDevice (26C5035r)
     sys.path.insert(0, str(pkg / 'touch'))
     from build_touch import build_touch_objects
@@ -710,7 +715,7 @@ extern "C" volatile uint32_t native_ufs_dpu_state = 0;
         out / 'KeyStoreProbe.o', aks_late,
         aes_late, out / 'aes-bindings.o', out / 'aes-addresses.o', out / 'SoftwareAesProbe.o',
         eth_late, eth_out / 'eth-bindings.o', eth_out / 'eth-addresses.o',
-        soft_gpu_obj,
+        soft_gpu_obj, link_stubs_obj,
         *touch_objs,
         *usb_objs,
         *audio_objs,
@@ -730,7 +735,7 @@ extern "C" volatile uint32_t native_ufs_dpu_state = 0;
         gop_dir / 'NativeScanReturn.h', gop_dir / 'NativeSnapshotPin.h', gop_dir / 'NativeTimedPresent.h',
         probe_src, abi_path, pkg / 'KeyStoreProbe.cpp', aks_src,
         aes_src, aes_dir / 'OriginalAESABI.h', pkg / 'SoftwareAesProbe.cpp', aes_abi_path,
-        eth_src, eth_abi_path, soft_gpu_src,
+        eth_src, eth_abi_path, soft_gpu_src, link_stubs_src,
     ]
 
     def rel(p: Path) -> str:
