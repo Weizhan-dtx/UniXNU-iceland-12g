@@ -13,7 +13,11 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from c_ptrauth_abi import annotate_c_abi_headers
 
 DEVICE_DEFAULT = Path(__file__).resolve().parents[1]
 
@@ -156,6 +160,9 @@ def main():
     pm4_dir = locate('kits/AdrenoPM4')
     default_fw_dir = device.parents[1] / 'inputs/gpu-fw'
     fw_dir = Path(os.environ.get('ICELAND_GPU_FW_DIR', str(default_fw_dir)))
+
+    # Unify C-kit callback ptrauth schemas with C++ callers before compiling anything.
+    annotate_c_abi_headers([smmu_dir, fw_kit_dir, pm4_dir, a840_dir], label='adreno840')
 
     out = tree / 'build/adreno740'
     objs_dir = out / 'objs'

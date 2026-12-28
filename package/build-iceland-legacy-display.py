@@ -182,6 +182,26 @@ def main():
     out = tree / 'build/native-legacy-display'
     out.mkdir(parents=True, exist_ok=True)
 
+    # Unify C-kit callback ptrauth schemas with C++ callers before compiling any
+    # touch/audio/video/SMMU C or C++ objects (external C kits default to C's
+    # discriminator-0 function pointers while C++ stores type-hash signatures).
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from c_ptrauth_abi import annotate_c_abi_headers
+    ws_root = pkg.parents[2]
+    annotate_c_abi_headers([
+        tree / 'kits/ArmSmmu4K',
+        device.parent / 'UniXNU/kits/ArmSmmu4K',
+        ws_root / 'checkouts/UniXNU-sheng/package',
+        ws_root / 'checkouts/UniXNU/drivers/QcomGeniSpi',
+        ws_root / 'checkouts/UniXNU-sheng/drivers/QcomIris/include',
+        ws_root / 'checkouts/UniXNU-sheng/drivers/QcomIris/src',
+        ws_root / 'checkouts/UniXNU-sheng/drivers/QcomIris/shim',
+        ws_root / 'checkouts/UniXNU-sheng/drivers/QcomIris/kernel',
+        pkg, pkg / 'common', pkg / 'touch', pkg / 'audio', pkg / 'video',
+        pkg / 'power', pkg / 'dp', pkg / 'camera', pkg / 'usb', pkg / 'wifi',
+        pkg / 'bluetooth', pkg / 'acm',
+    ], label='legacy-display')
+
     objcopy = shutil.which('llvm-objcopy') or ('/opt/homebrew/opt/llvm/bin/llvm-objcopy' if Path('/opt/homebrew/opt/llvm/bin/llvm-objcopy').is_file() else '/opt/unixnu-linux/llvm/bin/llvm-objcopy')
     recipe_path = tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'
     c_recipe_path = tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json'
