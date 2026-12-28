@@ -1,0 +1,164 @@
+name: COS chunk relay from Release chunks
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Fetch chunks from Release, verify full zst sha, split to 200MiB
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p rel work
+          gh release download unixnu-zst-v2 --repo Weizhan-dtx/UniXNU-iceland-12g --pattern "unixnu512.part-*" --dir rel --clobber
+          ls -lh rel
+          cat $(for i in $(seq -w 0 23); do echo rel/unixnu512.part-$i; done) > full.zst
+          ZSHA=$(sha256sum full.zst | awk '{print $1}')
+          echo "full zst sha256 = $ZSHA"
+          echo "$ZSHA" | grep -q "9e3f6f5ddd2132ededae4dc707f0738c81c83fd22b62223f98b4b968d245fedb"
+          rm -rf rel
+          split -b 209715200 -d -a 3 full.zst work/chunk-
+          rm -f full.zst
+          python3 - << 'PY'
+          import hashlib, json, os
+          chunks = sorted(f for f in os.listdir('work') if f.startswith('chunk-'))
+          manifest = []
+          for c in chunks:
+              h = hashlib.sha256()
+              with open('work/' + c, 'rb') as f:
+                  while True:
+                      b = f.read(8*1024*1024)
+                      if not b: break
+                      h.update(b)
+              manifest.append({'name': c, 'size': os.path.getsize('work/' + c), 'sha256': h.hexdigest()})
+          json.dump({'manifest': manifest, 'done': {}, 'last_note': 'staged and ready for upload tasks'}, open('status_init.json', 'w'))
+          print('Prepared', len(manifest), 'chunks of <=200MiB')
+          PY
+
+      - name: Run relay loop polling tasks and uploading to COS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REPO="Weizhan-dtx/UniXNU-iceland-12g"
+          # initialize relay-status branch
+          python3 - << 'PY'
+          import json, subprocess, base64, time
+          GH = 'gh'
+          REPO = 'Weizhan-dtx/UniXNU-iceland-12g'
+          def gh(*args, inp=None):
+              return subprocess.run([GH, 'api', *args, '--input', '-'] if inp is not None else [GH, 'api', *args], input=inp, capture_output=True, text=True)
+          r = gh('repos/' + REPO + '/git/refs/heads/main')
+          main_sha = json.loads(r.stdout)['object']['sha']
+          # ensure branch relay-status exists
+          rr = gh('repos/' + REPO + '/git/refs', '-X', 'POST', inp=json.dumps({'ref': 'refs/heads/relay-status', 'sha': main_sha}))
+          status = json.load(open('status_init.json'))
+          body = json.dumps(status)
+          payload = {'message': 'init relay status', 'branch': 'relay-status', 'content': __import__('base64').b64encode(body.encode()).decode()}
+          r = gh('repos/' + REPO + '/contents/work/relay-status.json', '-X', 'PUT', inp=json.dumps(payload))
+          print('init status put rc=', r.returncode, r.stderr[:200])
+          PY
+
+          python3 - << 'PY'
+          import json, subprocess, base64, time, os, urllib.request, concurrent.futures
+
+          GH = 'gh'
+          REPO = 'Weizhan-dtx/UniXNU-iceland-12g'
+          status = json.load(open('status_init.json'))
+          done = status['done']
+          manifest = {c['name']: c for c in status['manifest']}
+
+          def gh_api(endpoint, method='GET', payload=None):
+              args = [GH, 'api', endpoint, '-X', method]
+              inp = json.dumps(payload) if payload is not None else None
+              if inp is not None:
+                  args += ['--input', '-']
+              for attempt in range(5):
+                  r = subprocess.run(args, input=inp, capture_output=True, text=True)
+                  if r.returncode == 0 and r.stdout.strip():
+                      try:
+                          return json.loads(r.stdout)
+                      except Exception:
+                          pass
+                  time.sleep(2)
+              return None
+
+          def push_status():
+              data = {'manifest': status['manifest'], 'done': done, 'last_note': time.strftime('%H:%M:%S'), 'pending_count': len(manifest) - len(done)}
+              raw = json.dumps(data).encode()
+              ep = 'repos/' + REPO + '/contents/work/relay-status.json'
+              cur = gh_api(ep + '?ref=relay-status')
+              sha = cur.get('sha') if isinstance(cur, dict) and 'sha' in cur else None
+              payload = {'message': f'relay status {len(done)}/{len(manifest)}', 'branch': 'relay-status',
+                         'content': base64.b64encode(raw).decode()}
+              if sha:
+                  payload['sha'] = sha
+              gh_api(ep, 'PUT', payload)
+
+          push_status()
+
+          def put_one(task):
+              name = task['name']
+              c = manifest[name]
+              path = 'work/' + name
+              url = task['uploadUrl']
+              for attempt in range(3):
+                  # check expiry
+                  try:
+                      import urllib.parse
+                      qs = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+                      end_t = int(qs.get('q-sign-time', ['0;0'])[0].split(';')[1])
+                      if time.time() > end_t - 12:
+                          return (name, False, 'url_expired')
+                  except Exception:
+                      pass
+                  cmd = ['curl', '-sS', '-o', '/tmp/put_err_' + name, '-w', '%{http_code}',
+                         '-X', 'PUT', '-H', 'Content-Type: application/octet-stream',
+                         '-H', f"Content-Length: {c['size']}", '--data-binary', '@' + path, url]
+                  r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+                  code = (r.stdout or '').strip()
+                  print(f'PUT {name} attempt {attempt} http={code} time={round(time.time(),1)}', flush=True)
+                  if code == '200':
+                      # build non-accelerate final URL
+                      furl = task['finalUrl'].replace('.cos.accelerate.myqcloud.com', '.cos.ap-guangzhou.myqcloud.com')
+                      return (name, True, furl)
+                  time.sleep(3)
+              return (name, False, 'put_failed')
+
+          last_push = 0
+          t_start = time.time()
+          while time.time() - t_start < 2 * 3600:
+              t = gh_api('repos/' + REPO + '/contents/work/relay-tasks.json?ref=relay-tasks')
+              tasks_list = []
+              if isinstance(t, dict) and 'content' in t:
+                  try:
+                      data = json.loads(base64.b64decode(t['content']))
+                      tasks_list = data.get('tasks', [])
+                  except Exception as e:
+                      print('parse tasks err', e, flush=True)
+              pending_tasks = [x for x in tasks_list if x['name'] in manifest and x['name'] not in done and x.get('uploadUrl')]
+              if pending_tasks:
+                  with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+                      futs = {ex.submit(put_one, x): x for x in pending_tasks}
+                      for f in concurrent.futures.as_completed(futs):
+                          name, ok, info = f.result()
+                          if ok:
+                              done[name] = info
+                              print(f'DONE {name} ({len(done)}/{len(manifest)}) -> {info}', flush=True)
+                          else:
+                              print(f'NOT DONE {name}: {info}', flush=True)
+                  push_status()
+                  last_push = time.time()
+              if len(done) == len(manifest):
+                  push_status()
+                  print('ALL 62 CHUNKS UPLOADED TO COS!', flush=True)
+                  break
+              if time.time() - last_push > 60:
+                  push_status()
+                  last_push = time.time()
+              time.sleep(8)
+          PY
