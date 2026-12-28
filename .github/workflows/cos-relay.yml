@@ -59,6 +59,13 @@ jobs:
           status = json.load(open('status_init.json'))
           body = json.dumps(status)
           payload = {'message': 'init relay status', 'branch': 'relay-status', 'content': __import__('base64').b64encode(body.encode()).decode()}
+          ex = gh('repos/' + REPO + '/contents/work/relay-status.json?ref=relay-status')
+          try:
+              exj = json.loads(ex.stdout)
+              if isinstance(exj, dict) and exj.get('sha'):
+                  payload['sha'] = exj['sha']
+          except Exception:
+              pass
           r = gh('repos/' + REPO + '/contents/work/relay-status.json', '-X', 'PUT', inp=json.dumps(payload))
           print('init status put rc=', r.returncode, r.stderr[:200])
           PY
@@ -84,6 +91,9 @@ jobs:
                           return json.loads(r.stdout)
                       except Exception:
                           pass
+                  else:
+                      if '404' in (r.stderr or '') or 'Not Found' in (r.stderr or '') or '409' in (r.stderr or ''):
+                          return None
                   time.sleep(2)
               return None
 
@@ -105,7 +115,7 @@ jobs:
               name = task['name']
               c = manifest[name]
               path = 'work/' + name
-              url = task['uploadUrl']
+              url = bytes.fromhex(task['uploadUrl_hex']).decode()
               for attempt in range(3):
                   # check expiry
                   try:
