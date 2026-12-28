@@ -9,11 +9,16 @@ kits whose callback tables or callback arguments cross into C++ callers therefor
 fail IA-key authentication on C `blraaz` call sites.
 
 Two rules from Clang's `__ptrauth` model drive the fix:
-  1. Struct fields and typedefs accept `__ptrauth(0, 0, 0)` directly and honor it
-     on storage (`paciza` store / `autiza` or `blraaz` use). Adding it to shared
-     struct fields and typedefs forces BOTH C and C++ to store and load these
-     function pointers with key ASIA + discriminator 0 (pointer width and struct
-     layout are unchanged).
+  1. Struct fields accept `__ptrauth(0, 0, 0)` directly and honor it on storage
+     (`paciza` store / `autiza` or `blraaz` use). Adding it to shared struct fields
+     forces BOTH C and C++ to store and load these function pointers with key ASIA
+     + discriminator 0 (pointer width and struct layout are unchanged). Function
+     pointer *typedefs* themselves are left unannotated, because Clang rejects
+     using a `__ptrauth`-carrying typedef name in function parameter position
+     (`parameter type may not be qualified with '__ptrauth'` in both .h and .c).
+     Instead each typedef gets a `Name__iceland_pa` companion typedef and only
+     struct fields of type `Name` switch to that companion type; parameters keep
+     the original unannotated typedef (disc 0 in C, bridged if called from C++).
   2. Top-level `__ptrauth` on a function *parameter* is either a compile error
      (written directly) or silently stripped (via typedef). So for the handful of
      C-defined functions whose callback parameter is also invoked from C++, we
@@ -38,7 +43,12 @@ _C_KEYWORDS = {
 _BRIDGE_FUNCTIONS = {
     'geni_i2c_recover', 'AdrenoHfiInitializeStopped', 'AdrenoHfiExchange',
     'qcom_glink_init', 'qcom_qmp_init',
+    # QcomMdt.c functions taking QcomMdtRead typedef callback, called from C++ probes.
+    'qcom_mdt_parse', 'qcom_mdt_metadata',
 }
+_TD_DECL_RE = re.compile(
+    r'\btypedef\s+([^;{}()]+?)\s*\(\s*\*\s*([A-Za-z_]\w*)\s*\)\s*\(([^;{}]*?)\)\s*;'
+)
 # Identifiers that look like parameter names in a regex tail but are type names.
 _TYPE_NAMES = {
     'uint8_t', 'uint16_t', 'uint32_t', 'uint64_t', 'int8_t', 'int16_t', 'int32_t', 'int64_t',
@@ -162,7 +172,7 @@ def _param_name(s: str):
     return name
 
 
-def _build_bridge_block(text, m, fn_name, open_p, close_p):
+def _build_bridge_block(text, m, fn_name, open_p, close_p, td_table=None, orig_src=None):
     """Build replacement text for the whole prototype containing bridged callback."""
     semi = close_p + 1
     while text[semi].isspace():
@@ -187,15 +197,25 @@ def _build_bridge_block(text, m, fn_name, open_p, close_p):
         proto_start = prev_start
 
     params_inner = text[open_p + 1:close_p]
-    # Find callback match inside params_inner; this script only bridges single-callback C functions here.
+    # Find callback inside params_inner: literal (*name)(args) or typedef'd callback type.
     cb_in_params = []
     for cm in _DECL_RE.finditer(params_inner):
-        cb_in_params.append(cm)
+        cb_in_params.append(('lit', cm.start(), cm.end(), cm))
+    if not cb_in_params and td_table:
+        for cs, ce, raw in _split_top_level(params_inner):
+            tm = re.match(r'\s*([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*$', raw)
+            if tm and tm.group(1) in td_table:
+                tname, pname = tm.group(1), tm.group(2)
+                cb_in_params.append(('td', cs + tm.start(1), cs + tm.end(1),
+                                     (td_table[tname][0], td_table[tname][1], pname)))
     if len(cb_in_params) != 1:
         raise RuntimeError(f'{fn_name}: expected exactly 1 callback param in bridged prototype, got {len(cb_in_params)}')
-    cbm = cb_in_params[0]
-    cb_ret, cb_args, _, _ = _cb_ret_args(params_inner, cbm, p_bound=0)
-    cb_name = cbm.group(1)
+    kind_cb, cb_s, cb_e, cbm_info = cb_in_params[0]
+    if kind_cb == 'lit':
+        cb_ret, cb_args, _, _ = _cb_ret_args(params_inner, cbm_info, p_bound=0)
+        cb_name = cbm_info.group(1)
+    else:
+        cb_ret, cb_args, cb_name = cbm_info
 
     tag = hashlib.sha256(f'{fn_name}:{cb_ret}({cb_args})'.encode('utf-8')).hexdigest()[:8]
     wrap_struct = f'__iceland_cb_wrap_{tag}'
@@ -210,7 +230,7 @@ def _build_bridge_block(text, m, fn_name, open_p, close_p):
         if not s:
             continue
         # Does this chunk contain the callback declarator?
-        if cs <= cbm.start() and cbm.end() <= ce:
+        if cs <= cb_s and cb_e <= ce:
             bridge_params.append(f'struct {wrap_struct} __cbwrap_{idx}')
             wrapper_params.append(s)
             bridge_call_args.append(f'__cbwrap_{idx}')
@@ -243,7 +263,7 @@ def _build_bridge_block(text, m, fn_name, open_p, close_p):
     if fn_ret_type != 'void':
         call_stmt = f'return {call_stmt}'
 
-    orig_proto = text[proto_start:proto_end]
+    orig_proto = (orig_src if orig_src is not None else text)[proto_start:proto_end]
     block = (
         f'/* iceland-ptrauth-block-begin */\n'
         f'struct {wrap_struct} {{ {cb_ret} (* __ptrauth(0, 0, 0) fn)({cb_args}); }};\n'
@@ -262,7 +282,7 @@ def _build_bridge_block(text, m, fn_name, open_p, close_p):
         s = raw.strip()
         if not s:
             continue
-        if cs <= cbm.start() and cbm.end() <= ce:
+        if cs <= cb_s and cb_e <= ce:
             c_args.append(f'__cbwrap_{idx}.fn')
         else:
             pname = _param_name(s) or f'__p{idx}'
@@ -282,7 +302,18 @@ def _build_bridge_block(text, m, fn_name, open_p, close_p):
     return meta
 
 
-def _annotate_text(text: str, include_name: str = ''):
+def _mask_comments(text: str) -> str:
+    """Replace comments with spaces (preserving offsets and newlines) for regex scanning."""
+    def _blank(m):
+        s = m.group(0)
+        return ''.join(ch if ch == '\n' else ' ' for ch in s)
+    text = re.sub(r'/\*.*?\*/', _blank, text, flags=re.S)
+    text = re.sub(r'//[^\n]*', _blank, text)
+    return text
+
+
+def _annotate_text(text: str, include_name: str = '', td_table=None):
+    td_table = td_table or {}
     replacements = []
     bridges = []
     field_count = 0
@@ -297,25 +328,90 @@ def _annotate_text(text: str, include_name: str = ''):
             break
         done_spans.append((b, e))
         pos = e
-    for m in _DECL_RE.finditer(text):
-        if any(s <= m.start() < e for s, e in done_spans):
+
+    clean = _mask_comments(text)
+
+    def in_done(p):
+        return any(s <= p < e for s, e in done_spans)
+
+    # 1. Leave typedefs unannotated; emit a disc-0 companion typedef for struct fields.
+    for tm in _TD_DECL_RE.finditer(clean):
+        if in_done(tm.start()):
+            continue
+        name = tm.group(2)
+        if f'{name}__iceland_pa' in clean:
+            continue
+        ret, args = tm.group(1).strip(), tm.group(3).strip()
+        comp = f'\ntypedef {ret} (* __ptrauth(0, 0, 0) {name}__iceland_pa)({args});'
+        replacements.append((tm.end(), tm.end(), comp))
+
+    # 2. Struct fields of a function-pointer typedef type switch to the disc-0 companion.
+    if td_table:
+        names_pat = '|'.join(re.escape(n) for n in sorted(td_table, key=len, reverse=True))
+        fld_re = re.compile(r'\b(' + names_pat + r')\s+[A-Za-z_]\w*(?:\s*\[[^\]]*\])*\s*;')
+        for fm in fld_re.finditer(clean):
+            if in_done(fm.start()):
+                continue
+            stmt_start = max(clean.rfind(';', 0, fm.start()),
+                             clean.rfind('{', 0, fm.start()),
+                             clean.rfind('}', 0, fm.start())) + 1
+            if 'typedef' in clean[stmt_start:fm.start(1)]:
+                continue
+            replacements.append((fm.start(1), fm.end(1), f'{fm.group(1)}__iceland_pa'))
+
+    seen_bridge_spans = set()
+    # Discover prototypes of cross-language C functions to bridge by function name,
+    # so callback parameters written via typedef (without literal (*cb)(...)) are found too.
+    for fn_name in sorted(_BRIDGE_FUNCTIONS):
+        for pm in re.finditer(r'\b' + re.escape(fn_name) + r'\s*\(', clean):
+            open_p = pm.end() - 1
+            if in_done(open_p) or any(s <= open_p <= e for s, e in seen_bridge_spans):
+                continue
+            before_sig = clean[max(0, open_p - 300):open_p]
+            if re.search(r'\bstatic\s+inline\b[^;{}]*$', before_sig):
+                continue
+            close_p = _match_paren(clean, open_p)
+            if close_p < 0:
+                continue
+            after = clean[close_p + 1:close_p + 80]
+            if not re.match(r'\s*;', after):
+                continue  # function definition or call, not a prototype
+            stmt_start = max(clean.rfind(';', 0, pm.start()),
+                             clean.rfind('{', 0, pm.start()),
+                             clean.rfind('}', 0, pm.start())) + 1
+            decl_head = clean[stmt_start:pm.start()].strip()
+            if not decl_head or not re.match(r'^[A-Za-z_][\w\s\*]*$', decl_head):
+                continue  # call expression or member access, not a return-type prototype head
+            if decl_head.split()[0] in ('return', 'if', 'while', 'sizeof'):
+                continue
+            bmeta = _build_bridge_block(clean, None, fn_name, open_p, close_p,
+                                        td_table=td_table, orig_src=text)
+            seen_bridge_spans.add((bmeta['span'][0], bmeta['span'][1]))
+            bridges.append(bmeta)
+
+    for m in _DECL_RE.finditer(clean):
+        if in_done(m.start()):
+            continue
+        # Skip typedef declarators (handled above via companion typedefs only).
+        stmt_start = max(clean.rfind(';', 0, m.start()),
+                         clean.rfind('{', 0, m.start()),
+                         clean.rfind('}', 0, m.start())) + 1
+        if 'typedef' in clean[stmt_start:m.start()]:
             continue
         # Leave `extern ... (*name)(...)` global function-pointer variables alone.
-        line_start = text.rfind('\n', 0, m.start()) + 1
-        line_prefix = text[line_start:m.start()]
+        line_start = clean.rfind('\n', 0, m.start()) + 1
+        line_prefix = clean[line_start:m.start()]
         if line_prefix.lstrip().startswith('extern '):
             continue
-        fctx = _enclosing_function_name(text, m)
+        fctx = _enclosing_function_name(clean, m)
         if fctx is not None:
-            fn_name = fctx[0]
-            before_sig = text[max(0, fctx[1] - 200):fctx[1]]
-            is_static_inline = bool(re.search(r'\bstatic\s+inline\b[^;{}]*$', before_sig))
-            if fn_name in _BRIDGE_FUNCTIONS and not is_static_inline:
-                bridges.append(_build_bridge_block(text, m, fn_name, fctx[1], fctx[2]))
-            # Non-bridged parameter declarators are left unchanged (same-TU inline or C++-only).
-        else:
-            replacements.append((m.start(), m.end(), f'(* __ptrauth(0, 0, 0) {m.group(1)})'))
-            field_count += 1
+            # Parameter declarators (bridged or same-TU) are handled above or left unchanged.
+            continue
+        # Skip literal (*cb)(...) declarators already covered by a bridge prototype span.
+        if any(s <= m.start() < e for s, e in seen_bridge_spans):
+            continue
+        replacements.append((m.start(), m.end(), f'(* __ptrauth(0, 0, 0) {m.group(1)})'))
+        field_count += 1
 
     # Merge replacement spans (bridged prototype spans already include their inner (*cb) span).
     all_repls = list(replacements) + [(b['span'][0], b['span'][1], b['replace']) for b in bridges]
@@ -343,9 +439,11 @@ def annotate_c_abi_headers(dirs, label='c-abi', bridge_c_path=None):
     for cross-language C callback parameters into that C source file.
     """
     seen = set()
+    hdr_paths = []
     changed_files = 0
     total = 0
     all_bridges = {}
+    td_table = {}
     for raw_dir in dirs:
         if not raw_dir:
             continue
@@ -357,17 +455,24 @@ def annotate_c_abi_headers(dirs, label='c-abi', bridge_c_path=None):
             continue
         seen.add(key)
         for hdr in sorted(d.glob('*.h')):
-            if not hdr.is_file():
-                continue
-            text = hdr.read_text(encoding='utf-8')
-            new_text, n, bridges = _annotate_text(text, hdr.name)
-            if bridges:
-                for b in bridges:
-                    all_bridges[b['fn_name']] = b
-            if n:
-                hdr.write_text(new_text, encoding='utf-8')
-                changed_files += 1
-                total += n
+            if hdr.is_file():
+                hdr_paths.append(hdr)
+    # Collect typedef table across all headers first so cross-header field rewrites see it.
+    for hdr in hdr_paths:
+        raw = hdr.read_text(encoding='utf-8')
+        for tm in _TD_DECL_RE.finditer(_mask_comments(raw)):
+            td_table[tm.group(2)] = (tm.group(1).strip(), tm.group(3).strip())
+
+    for hdr in hdr_paths:
+        text = hdr.read_text(encoding='utf-8')
+        new_text, n, bridges = _annotate_text(text, hdr.name, td_table=td_table)
+        if bridges:
+            for b in bridges:
+                all_bridges[b['fn_name']] = b
+        if new_text != text:
+            hdr.write_text(new_text, encoding='utf-8')
+            changed_files += 1
+            total += n
 
     if bridge_c_path is not None:
         lines = ['/* Auto-generated C callback ptrauth bridges (see c_ptrauth_abi.py). */']
@@ -378,7 +483,9 @@ def annotate_c_abi_headers(dirs, label='c-abi', bridge_c_path=None):
             lines.append(all_bridges[fn_name]['c_body'])
         lines.append('')
         Path(bridge_c_path).parent.mkdir(parents=True, exist_ok=True)
-        Path(bridge_c_path).write_text('\n'.join(lines), encoding='utf-8')
+        bp = Path(bridge_c_path)
+        if all_bridges or not bp.exists():
+            bp.write_text('\n'.join(lines), encoding='utf-8')
 
     print(f'[ptrauth-c-abi] {label}: annotated {total} callback declarations in {changed_files} headers '
           f'({len(all_bridges)} C parameter bridges, {len(seen)} dirs scanned)', flush=True)
