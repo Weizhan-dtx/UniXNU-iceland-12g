@@ -203,7 +203,8 @@ def main():
             i += 1
         cmd += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-missing-field-initializers', '-Wno-unnecessary-virtual-specifier',
                 '-Wno-c99-designator', '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion',
-                '-Wno-missing-designated-field-initializers', '-Wno-unused-but-set-variable', '-Wno-unknown-warning-option', '-Wno-overloaded-virtual',
+                '-Wno-missing-designated-field-initializers', '-Wno-unused-variable', '-Wno-unused-function', '-Wno-unused-const-variable',
+                '-Wno-unused-but-set-variable', '-Wno-unknown-warning-option', '-Wno-overloaded-virtual',
                 *common_includes, *extra]
         run(cmd, cwd=rec['directory'])
 
@@ -230,7 +231,8 @@ def main():
                 cmd.append(val)
             i += 1
         cmd += ['-std=gnu11', '-ffreestanding', '-fno-builtin', '-Wall', '-Wextra', '-Werror',
-                '-Wno-unused-parameter', '-Wno-missing-field-initializers', '-Wno-unused-command-line-argument', *common_includes, *extra]
+                '-Wno-unused-parameter', '-Wno-missing-field-initializers', '-Wno-unused-variable', '-Wno-unused-function',
+                '-Wno-unknown-warning-option', '-Wno-unused-command-line-argument', *common_includes, *extra]
         run(cmd, cwd=rec['directory'])
 
     def assemble(src_s: Path, dst_o: Path):
