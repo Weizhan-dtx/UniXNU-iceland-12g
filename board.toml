@@ -57,10 +57,9 @@ archives = [
 ]
 
 [kernel.prelink]
-# Exclude stock AppleCredentialManager.kext so MinimalAppleACM (package/acm, boot-arg acm=3) owns the class without OSMetaClass clash.
-extra_args = [
-  "--root", "!com.apple.driver.AppleCredentialManager",
-]
+# Include stock AppleCredentialManager from profile roots (with acm_fastsim=1 software engine);
+# MinimalAppleACM is disabled via acm=0 so there is no AppleCredentialManager class collision.
+extra_args = []
 
 [device_tree]
 source = "device:dts/iceland.dts"
@@ -133,9 +132,10 @@ kernel_args = [
   "-v",
   "serial=3",
   "debug=0x14e",
-  "timebase-hz=24000000",
+  "timebase-hz=19200000",
   "timebase-user=1",
-  "acm=3",
+  "acm=0",
+  "acm_fastsim=1",
   "apfs-boot-shim=1",
   "cs-lazy=1",
   "boot-payload-release=1",
