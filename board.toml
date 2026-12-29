@@ -156,6 +156,7 @@ kernel_args = [
   "ca-free-wakeup=1",
   "ci-mps=0",
   "no-lc=1",
+  "materialize-library-apple=0",
   "offline-apfs-load=1",
   "offline-mobile-graphics-load=1",
   "offline-legacy-register=1",

@@ -300,6 +300,21 @@ def main():
     run([sys.executable, core / 'scripts/trust-append-module.py', apple_bundle, owner_trust, *hashes], cwd=core)
     owner_bytes = owner_trust.read_bytes()
 
+    # Work around APFS VNOP_FSYNC returning EBUSY(16) on this RAM Data volume during early addon install:
+    # native_gpu_addon_write already completed vn_rdwr + vnode_setattr + vnode_close; a non-zero FSYNC
+    # caused it to mark written files as failed and skip native_gpu_bundle_protect. NOP the fsync call.
+    kmac_key = next(k for k in short_names if k.startswith('KERNEL') and k.endswith('.MAC'))
+    kc, ksz, _ = fs.find_file(['EFI', 'UNIXNU', 'PAYLOADS', short_names[kmac_key][0]])
+    kbytes = bytearray(fs.read_chain(kc)[:ksz])
+    pat_old = bytes.fromhex('e01340f921008052e20313aa5f72f597')
+    pat_new = bytes.fromhex('e01340f921008052e20313aa1f2003d5')
+    if bytes(kbytes).count(pat_old) != 1:
+        raise SystemExit(f'fsync site pattern count != 1 ({bytes(kbytes).count(pat_old)})')
+    koff = kbytes.find(pat_old)
+    kbytes[koff:koff + len(pat_old)] = pat_new
+    fs.write_file_grow(['EFI', 'UNIXNU', 'PAYLOADS', short_names[kmac_key][0]], bytes(kbytes))
+    log(f'kernel.macho addon FSYNC skip applied at file offset {koff + 12:#x}')
+
     fs.write_file_grow(['EFI', 'UNIXNU', 'PAYLOADS', gpu_name], merged_addon)
     fs.write_file_grow(['EFI', 'UNIXNU', 'PAYLOADS', tru_name], owner_bytes)
     if len(fs.fat) != len(original_fat_bytes):
@@ -312,6 +327,9 @@ def main():
     trc2, trsz2, _ = fs2.find_file(['EFI', 'UNIXNU', 'PAYLOADS', tru_name])
     if fs2.read_chain(gc2)[:gsz2] != merged_addon or fs2.read_chain(trc2)[:trsz2] != owner_bytes:
         raise SystemExit('FAT round-trip mismatch after payload.img write')
+    kc3, ksz3, _ = fs2.find_file(['EFI', 'UNIXNU', 'PAYLOADS', short_names[kmac_key][0]])
+    if bytes(fs2.read_chain(kc3)[:ksz3]).count(pat_new) != 1:
+        raise SystemExit('kernel.macho FSYNC fix not persisted')
 
     report = {
         'nativemetal_repo': NM_REPO,
@@ -324,6 +342,7 @@ def main():
         'owner_trust_sha256': hashlib.sha256(owner_bytes).hexdigest(),
         'trust_modules': struct.unpack_from('<I', owner_bytes, 0)[0],
         'trust_owner_hashes': len(hashes),
+        'fsync_skip_patch_offset': koff + 12,
         'payload_img_sha256': hashlib.sha256(payload_img.read_bytes()).hexdigest(),
     }
     (work / 'injection-report.json').write_text(json.dumps(report, indent=2) + '\n')
