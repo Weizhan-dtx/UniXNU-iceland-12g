@@ -450,6 +450,24 @@ jobs:
           PY
           df -h "$CORE_DIR"
 
+      - name: Restore A840 NativeMetal build cache
+        if: ${{ !inputs.preflight_only && steps.release.outcome == 'success' }}
+        id: nm_a840_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/nm-a840-cache
+          key: iceland-a840-nm-5b5e2af2-macos26-sdk26-v1
+
+      - name: Build & inject A840 NativeMetal userland into payload.img
+        if: ${{ !inputs.preflight_only && steps.release.outcome == 'success' }}
+        id: gpu_a840
+        working-directory: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU
+        run: |
+          set -euo pipefail
+          python3 "$BOARD_DIR/scripts/12g/inject-a840-gpu.py" \
+            --core "$CORE_DIR" --board "$BOARD_DIR" \
+            --artifact-dir "$RUNNER_TEMP/embedded-boot"
+
       - name: Pack OnePlus ABL v4 embedded-FAT boot image (boot-opd2513-embedded.img)
         if: ${{ !inputs.preflight_only && steps.release.outcome == 'success' }}
         id: embedded_boot
@@ -460,6 +478,13 @@ jobs:
           python3 "$BOARD_DIR/scripts/12g/pack-opd2513-bootimg.py" \
             --core "$CORE_DIR" --uefi "$UEFI_DIR" --board "$BOARD_DIR" --output "$out"
           ls -lh "$RUNNER_TEMP/embedded-boot/"
+
+      - name: Save A840 NativeMetal build cache
+        if: ${{ !inputs.preflight_only && steps.gpu_a840.outcome == 'success' && steps.nm_a840_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/nm-a840-cache
+          key: ${{ steps.nm_a840_cache.outputs.cache-primary-key }}
 
       - name: Build userdata (SHNGROOT OS/SystemOS/App image)
         if: ${{ !inputs.preflight_only && inputs.build_userdata }}

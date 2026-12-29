@@ -1442,7 +1442,7 @@ void publishMetal() {
     if (!accelerator) { m.status = kIOReturnNoMemory; return; }
     if (!accelerator->init()) { accelerator->release(); m.status = kIOReturnError; return; }
     accelerator->setProperty("MetalPluginName", "NativeAdrenoMetal");
-    accelerator->setProperty("MetalPluginClassName", "NativeAdrenoMetalDevice");
+    accelerator->setProperty("MetalPluginClassName", "NMAdrenoMetalDevice");
     static char sandboxClients[768] =
         "WindowServer,loginwindow,Dock,Finder,SystemUIServer,iconservicesagent,"
         "ControlCenter,NotificationCenter,CoreServicesUIAgent,Spotlight,MTLCompilerService,"

@@ -145,6 +145,34 @@ kernel_args = [
   "interrupt-masked-debug-mode=0",
   "sched_preemption_disable_debug_mode=0",
   "opd2513-panic-reboot=1",
+  # Adreno 840 hardware KMD + NativeMetal (NMAdrenoMetal) userland via GpuAddon
+  "iceland-gpu=11",
+  "gpu-metal=1",
+  "gpu-addon=1",
+  "gpu-bundle-system=1",
+  "ethernet=1",
+  "fb-bgra=1",
+  "ca-triple-buffer=1",
+  "ca-free-wakeup=1",
+  "ci-mps=0",
+  "no-lc=1",
+  "offline-apfs-load=1",
+  "offline-mobile-graphics-load=1",
+  "offline-legacy-register=1",
+  "offline-legacy-gop=1",
+  "offline-legacy-unit-scale=2",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-legacy-cpu-present=1",
+  "offline-legacy-phase=4",
+  "fb-half=2",
+  "fb-gpu=1",
+  "vsync=60",
+  "vc-text=1",
+  # Keep system keychain & authd alive when Data runs from RAM seed without persistent keystore DB
+  "text-fixup0=securityd_system,c4ab4,ab340094,86ffff17",
+  "text-fixup1=authd,6da40,40080054,1f2003d5",
 ]
 
 [payload.adt]
@@ -164,9 +192,9 @@ packed_data_ramdisk = true
 persistent_data = true
 
 [payload.runtime]
-# First-boot milestone: NativeLegacyDisplay software rendering without the NativeMetal userland
-# bundle. The vendored SM8850 SoC feed has no Sm8850Platform kit; enable gpu_addon once
-# an SM8850 GPU platform kit and full Metal stack are available.
+# Base runtime builds boot-shims/compat jobs; scripts/12g/inject-a840-gpu.py post-injects the
+# pinned A840 NativeMetal bundle (GuangYiDing/NativeMetal 5b5e2af2) and its matching owner-trust
+# cache into payload.img. gpu_backend is intentionally not upstream's unpatched NativeMetal.
 gpu_addon = false
 tool = "scripts/build-boot-runtime.py"
 target = "macos27"
