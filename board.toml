@@ -170,6 +170,7 @@ kernel_args = [
   "fb-half=2",
   "fb-gpu=1",
   "vsync=60",
+  "dpu-direct=1",
   "vc-text=1",
   # Keep system keychain & authd alive when Data runs from RAM seed without persistent keystore DB
   "text-fixup0=securityd_system,c4ab4,ab340094,86ffff17",
