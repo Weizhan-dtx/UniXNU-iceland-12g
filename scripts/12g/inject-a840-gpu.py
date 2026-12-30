@@ -280,6 +280,10 @@ def main():
             mode = 0o755 if 'MacOS' in rel.parts else 0o644
             entries[f'GPUBundles/NativeAdrenoMetal.bundle/{rel.as_posix()}'] = (mode, p.read_bytes())
             added += 1
+    # Link Contract §1.2 publish marker (make-gpu-addon.py --publish): without GPUBundles/NativeAdrenoMetal.publish
+    # nm_check_publish_marker() returns NO and initWithAcceleratorPort: returns nil -> WindowServer aborts after ~30s.
+    # Kernel writes GPUBundles/* to /Library/GPUBundles and applies rootless KernelExtensionManagement protection.
+    entries['GPUBundles/NativeAdrenoMetal.publish'] = (0o644, b'1\n')
     merged_addon = build_addon(entries)
     merged_addon_path = work / 'gpuaddon-a840.bin'
     merged_addon_path.write_bytes(merged_addon)
