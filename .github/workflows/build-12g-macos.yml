@@ -659,7 +659,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish embedded boot image to GitHub Release (permanent download)
-        if: ${ always() && steps.embedded_boot.outcome == 'success' }
+        if: always() && steps.embedded_boot.outcome == 'success'
         continue-on-error: true
         env:
           GH_TOKEN: ${ github.token }
