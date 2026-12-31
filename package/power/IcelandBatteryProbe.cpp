@@ -1021,7 +1021,16 @@ class AppleSmartBattery : public IOPMPowerSource {
 
     void setNum(const char *key, int64_t value) {
         const OSSymbol *sym = OSSymbol::withCString(key);
-        OSNumber *n = OSNumber::withNumber((unsigned long long)(uint32_t)(int32_t)value, 32);
+        OSNumber *n = OSNumber::withNumber((unsigned long long)value, 32);
+        if (sym && n) setPSProperty(sym, n);
+        OSSafeReleaseNULL(n);
+        OSSafeReleaseNULL(sym);
+    }
+    void setSignedNum(const char *key, int64_t value) {
+        // 64-bit two's complement: matches setAmperage() negative encoding so longLongValue() returns signed mA
+        // and CFPropertyList never misreads 0x00000000FFFFxxxx as a multi-million-watt positive current.
+        const OSSymbol *sym = OSSymbol::withCString(key);
+        OSNumber *n = OSNumber::withNumber((unsigned long long)(int64_t)value, 64);
         if (sym && n) setPSProperty(sym, n);
         OSSafeReleaseNULL(n);
         OSSafeReleaseNULL(sym);
@@ -1066,8 +1075,7 @@ public:
         setMaxCapacity(100);
         setVoltage(vmv);
         setAmperage(s.current_ma);
-        setNum("Amperage", s.current_ma);
-        setNum("InstantAmperage", s.current_ma);
+        setSignedNum("InstantAmperage", s.current_ma);
         const unsigned cyc = (unsigned)(s.cycles > 0 ? s.cycles : 1);
         setCycleCount(cyc);
         setNum("DesignCycleCount9C", 1000);

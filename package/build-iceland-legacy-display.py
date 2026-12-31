@@ -352,18 +352,21 @@ public:
  bool activateOnlyPendingSwap(const OriginalLegacySwapRequest *request) {{
   auto self=reinterpret_cast<unsigned char *>(this);
   auto bytes=reinterpret_cast<const unsigned char *>(request);
-  const void *current=nullptr,*head=nullptr,*tail=nullptr,*next=nullptr,*previous=nullptr;
-  memcpy(&current,self+{D['current']},8);memcpy(&head,self+{D['head']},8);memcpy(&tail,self+{D['tail']},8);
-  if(!request || current || head!=request)return false;
+  const void *current=nullptr,*tail=nullptr,*next=nullptr,*previous=nullptr,*prevTarget=nullptr;
+  memcpy(&current,self+{D['current']},8);memcpy(&tail,self+{D['tail']},8);
+  if(!request || current)return false;
   memcpy(&next,bytes+{R['next']},8);memcpy(&previous,bytes+{R['prev']},8);
-  if(previous!=self+{D['head']})return false;
+  if(!previous)return false;
+  memcpy(&prevTarget,previous,8);
+  if(prevTarget!=request)return false;
   if(next) {{
-   const void *link=self+{D['head']};
-   memcpy(const_cast<unsigned char *>(reinterpret_cast<const unsigned char *>(next))+{R['prev']},&link,8);
-  }} else if(tail!=bytes+{R['next']})return false;
+   memcpy(const_cast<unsigned char *>(reinterpret_cast<const unsigned char *>(next))+{R['prev']},&previous,8);
+  }} else {{
+   if(tail!=bytes+{R['next']})return false;
+   memcpy(self+{D['tail']},&previous,8);
+  }}
+  memcpy(const_cast<void *>(previous),&next,8);
   memcpy(self+{D['current']},&request,8);
-  if(next) {{memcpy(self+{D['head']},&next,8);}}
-  else {{const void *empty=nullptr,*emptyTail=self+{D['head']};memcpy(self+{D['head']},&empty,8);memcpy(self+{D['tail']},&emptyTail,8);}}
   return true;
  }}
  void free() override;

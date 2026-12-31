@@ -313,22 +313,15 @@ jobs:
           sp = Path(os.environ['SHENG_DIR']) / 'drivers/Ath12kWifi/src/nw_pci.c'
           assert sp.is_file(), f'missing {sp}'
           t = sp.read_text()
-          old1 = 'int lx_pci_read_config(struct pci_dev *d, int off, int size, u32 *v) { (void)d; return nw_board->cfg_read(off, size, v); }'
-          new1 = ('int lx_pci_read_config(struct pci_dev *d, int off, int size, u32 *v) {'
-                  ' (void)d; int r = nw_board->cfg_read(off, size, v);'
-                  ' if (r == 0 && g_dev.device == 0x110e) {'
-                  ' if (off == 0 && size == 4) *v = (*v & 0xffff0000u) | 0x1107u;'
-                  ' else if (off == 2 && size == 2) *v = 0x1107u;'
-                  ' } return r; }')
-          if old1 in t:
-              t = t.replace(old1, new1, 1)
           old = 'if (id->device == g_dev.device) return drv->probe(&g_dev, id);'
           new = 'if (id->device == g_dev.device || (g_dev.device == 0x110e && id->device == 0x1107)) return drv->probe(&g_dev, id);'
           if old in t:
               t = t.replace(old, new, 1)
           assert 'g_dev.device == 0x110e && id->device == 0x1107' in t
+          # Restore original unmodified lx_pci_read_config (never spoof PCI vendor/device IDs in config space; g_dev.device already holds real nw_board->device_id)
           sp.write_text(t)
-          # Patch build-ath12k-wifi.py to override window_reg_addr to 0x3278 (WINDOW_REG_ADDRESS_QCC2072) on WCN7860 before compiling
+          # Patch build-ath12k-wifi.py to set window_reg_addr = 0x3278 (WINDOW_REG_ADDRESS_QCC2072) inside case WCN7850_DEVICE_ID:
+          # (We enter case WCN7850 via 0x110e->0x1107 id alias; pci_dev->device is 0x1107 there, so match unconditionally in that case on WCN7860 hardware.)
           bp = Path(os.environ['SHENG_DIR']) / 'scripts/build-ath12k-wifi.py'
           btxt = bp.read_text()
           anchor = "subprocess.run(['bash', str(module / 'tools/prepare.sh')], check=True, stdout=subprocess.DEVNULL)"
@@ -338,16 +331,20 @@ jobs:
               "_w7 = module / 'out/ath12k-src/wifi7/pci.c'",
               "_wt = _w7.read_text()",
               "_cs = _wt.index('case WCN7850_DEVICE_ID:')",
-              "_wa = _wt.index('ab_pci->window_reg_addr = WINDOW_REG_ADDRESS;', _cs)",
-              "_wt = _wt[:_wa] + 'ab_pci->window_reg_addr = (pdev->device == 0x110e) ? WINDOW_REG_ADDRESS_QCC2072 : WINDOW_REG_ADDRESS;' + _wt[_wa+len('ab_pci->window_reg_addr = WINDOW_REG_ADDRESS;'):]",
-              "assert 'WINDOW_REG_ADDRESS_QCC2072' in _wt and 'pdev->device == 0x110e' in _wt",
+              "_ce = _wt.index('case QCC2072_DEVICE_ID:', _cs)",
+              "_seg = _wt[_cs:_ce]",
+              "_oldw = 'ab_pci->window_reg_addr = WINDOW_REG_ADDRESS;'",
+              "assert _seg.count(_oldw) == 1, f'window anchor count {_seg.count(_oldw)}'",
+              "_seg = _seg.replace(_oldw, 'ab_pci->window_reg_addr = WINDOW_REG_ADDRESS_QCC2072;', 1)",
+              "_wt = _wt[:_cs] + _seg + _wt[_ce:]",
+              "assert 'case WCN7850_DEVICE_ID:' in _wt and 'ab_pci->window_reg_addr = WINDOW_REG_ADDRESS_QCC2072;' in _wt[_wt.index('case WCN7850_DEVICE_ID:'):]",
               "_w7.write_text(_wt)",
-              "print('Patched wifi7/pci.c WCN7860 window_reg_addr to 0x3278 before compile')",
+              "print('Patched wifi7/pci.c case WCN7850_DEVICE_ID window_reg_addr to 0x3278 unconditionally')",
           ]
           inject = '\n'.join(inject_lines)
           btxt = btxt.replace(anchor, inject, 1)
           bp.write_text(btxt)
-          print('Patched nw_pci.c and build-ath12k-wifi.py for WCN7860 window register 0x3278')
+          print('Patched nw_pci.c ID match and build-ath12k-wifi.py window 0x3278 cleanly')
           PY
       - name: Prebuild Ath12k Wi-Fi kernel objects
         if: ${{ !inputs.preflight_only }}
@@ -531,6 +528,51 @@ jobs:
           path: ${{ runner.temp }}/nm-a840-cache
           key: ${{ steps.nm_a840_cache.outputs.cache-primary-key }}
 
+      - name: Build patched PadMonitor quick-console app (arm64)
+        if: ${{ !inputs.preflight_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPDIR="$RUNNER_TEMP/embedded-boot/PadMonitor.app"
+          rm -rf "$APPDIR"
+          mkdir -p "$APPDIR/Contents/MacOS" "$APPDIR/Contents/Resources"
+          cp quick-tools/PadMonitor/Info.plist "$APPDIR/Contents/Info.plist"
+          clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc \
+            quick-tools/PadMonitor/main.m \
+            -framework Cocoa -framework IOKit -framework CoreGraphics -framework CoreAudio -framework QuartzCore \
+            -o "$APPDIR/Contents/MacOS/PadMonitor"
+          chmod 755 "$APPDIR/Contents/MacOS/PadMonitor"
+          codesign --force --sign - --identifier com.unixnu.padmonitor "$APPDIR"
+          codesign -vvv "$APPDIR"
+          (cd "$RUNNER_TEMP/embedded-boot" && ditto -c -k --sequesterRsrc --keepParent PadMonitor.app PadMonitor.app.zip)
+          python3 - <<'PY'
+          import hashlib, os, struct
+          from pathlib import Path
+          b = Path(os.environ['RUNNER_TEMP'] + '/embedded-boot/PadMonitor.app/Contents/MacOS/PadMonitor').read_bytes()
+          assert struct.unpack_from('<I', b, 0)[0] == 0xfeedfacf, 'not thin 64-bit Mach-O'
+          ncmd = struct.unpack_from('<I', b, 16)[0]
+          p = 32; cs_off = cs_sz = 0
+          for _ in range(ncmd):
+              cmd, csz = struct.unpack_from('<II', b, p)
+              if cmd == 0x1d:
+                  cs_off, cs_sz = struct.unpack_from('<II', b, p + 8)
+              p += csz
+          assert cs_off and cs_off + cs_sz <= len(b), 'no LC_CODE_SIGNATURE'
+          sb = b[cs_off:cs_off+cs_sz]
+          magic, length, count = struct.unpack_from('>III', sb, 0)
+          cdhash = None
+          for k in range(count):
+              typ, bo = struct.unpack_from('>II', sb, 12 + 8*k)
+              bm, blen = struct.unpack_from('>II', sb, bo)
+              if typ == 0 and bm == 0xfade0c02:
+                  blob = sb[bo:bo+blen]
+                  htype = blob[37]
+                  cdhash = (hashlib.sha256(blob) if htype == 2 else hashlib.sha1(blob)).hexdigest()
+                  break
+          assert cdhash, 'no CodeDirectory found'
+          Path(os.environ['RUNNER_TEMP'] + '/embedded-boot/PadMonitor.cdhash').write_text(cdhash + '\n')
+          print('PADMONITOR_CDHASH=' + cdhash)
+          PY
       - name: Build userdata (SHNGROOT OS/SystemOS/App image)
         if: ${{ !inputs.preflight_only && inputs.build_userdata }}
         id: userdata
@@ -710,5 +752,19 @@ jobs:
           GH_TOKEN: ${ github.token }
         run: |
           set -euo pipefail
-          gh release view ci-kernel-v1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create ci-kernel-v1 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "desktop-fix3" --notes "Cloud desktop-fix build artifacts (boot-opd2513-embedded.img)" || true
-          gh release upload ci-kernel-v1 "$RUNNER_TEMP/embedded-boot/boot-opd2513-embedded.img" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view rel-12g-v2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create rel-12g-v2 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "OPD2513 12G DPU4L+WiFi+SuperVOOC+QuickPM" --notes "ci-kernel-v2 build artifacts" || true
+          gh release upload rel-12g-v2 "$RUNNER_TEMP/embedded-boot/boot-opd2513-embedded.img" --repo "$GITHUB_REPOSITORY" --clobber || true
+          if [ -f "$RUNNER_TEMP/embedded-boot/PadMonitor.app.zip" ]; then
+            gh release upload rel-12g-v2 "$RUNNER_TEMP/embedded-boot/PadMonitor.app.zip" "$RUNNER_TEMP/embedded-boot/PadMonitor.cdhash" --repo "$GITHUB_REPOSITORY" --clobber || true
+          fi
+      - name: Upload patched PadMonitor quick app artifact
+        if: ${{ !inputs.preflight_only }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: padmonitor-quick-v2
+          path: |
+            ${{ runner.temp }}/embedded-boot/PadMonitor.app.zip
+            ${{ runner.temp }}/embedded-boot/PadMonitor.cdhash
+          retention-days: 14
+          if-no-files-found: warn

@@ -909,7 +909,15 @@ bool checkCpSafetyGuard(const SuperVoocCtx *s, int32_t soc, int32_t vbatMv, int3
     if (!s || s->allowCpBootArg == 0u) { if (outReason) *outReason = "bootarg"; return false; }
     if (__atomic_load_n(&s->stopFlag, __ATOMIC_ACQUIRE))  { if (outReason) *outReason = "stop"; return false; }
     if (__atomic_load_n(&s->sleepFlag, __ATOMIC_ACQUIRE)) { if (outReason) *outReason = "sleep"; return false; }
-    if (&iceland_usb_is_host && iceland_usb_is_host())    { if (outReason) *outReason = "usb-host"; return false; }
+    if (&iceland_usb_is_host && iceland_usb_is_host()) {
+        int usbT = 0, socT = 0, vbT = 0, tpT = 0, vbusT = 0;
+        bool chargerPort = false;
+        if (&iceland_battmgr_get_live_state) {
+            (void)iceland_battmgr_get_live_state(&socT, &vbT, nullptr, &tpT, &usbT, &vbusT);
+            chargerPort = (usbT == 2 || usbT >= 5);
+        }
+        if (!chargerPort) { if (outReason) *outReason = "usb-host"; return false; }
+    }
     if (soc >= kGuardMaxSoc)                              { if (outReason) *outReason = "soc>=90"; return false; }
     if (vbatMv < kGuardMinVbatMv || vbatMv >= kGuardMaxVbatMv) { if (outReason) *outReason = "vbat-range"; return false; }
     if (tempC < kGuardMinTempC || tempC > kGuardMaxTempC) { if (outReason) *outReason = "temp-range"; return false; }
@@ -1830,7 +1838,7 @@ void superVoocWorker(void *, wait_result_t) {
             const bool online = (s->telem.vbus_mv > 4200) && (bmVbus == 0 || bmVbus > 3500);
             const bool isHost = (&iceland_usb_is_host && iceland_usb_is_host());
             const bool isChargerPort = (bmUsbType == 2 || bmUsbType >= 5);
-            const bool usbBusy = isHost || (!isChargerPort && (&iceland_usb_data_active && iceland_usb_data_active()));
+            const bool usbBusy = !isChargerPort && (isHost || (&iceland_usb_data_active && iceland_usb_data_active()));
             const uint64_t tNow = nowMs();
 
             if (!online) {
