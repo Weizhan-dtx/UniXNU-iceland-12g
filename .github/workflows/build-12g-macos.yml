@@ -313,11 +313,24 @@ jobs:
           p = Path(os.environ['SHENG_DIR']) / 'drivers/Ath12kWifi/src/nw_pci.c'
           assert p.is_file(), f'missing {p}'
           t = p.read_text()
+          old1 = 'int lx_pci_read_config(struct pci_dev *d, int off, int size, u32 *v) { (void)d; return nw_board->cfg_read(off, size, v); }'
+          new1 = '''int lx_pci_read_config(struct pci_dev *d, int off, int size, u32 *v) {
+  (void)d;
+  int r = nw_board->cfg_read(off, size, v);
+  if (r == 0 && g_dev.device == 0x110e) {
+    if (off == 0 && size == 4) *v = (*v & 0xffff0000u) | 0x1107u;
+    else if (off == 2 && size == 2) *v = 0x1107u;
+  }
+  return r;
+}'''
+          assert old1 in t, 'nw_pci lx_pci_read_config anchor missing'
+          t = t.replace(old1, new1, 1)
           old = 'if (id->device == g_dev.device) return drv->probe(&g_dev, id);'
           new = 'if (id->device == g_dev.device || (g_dev.device == 0x110e && id->device == 0x1107)) return drv->probe(&g_dev, id);'
           assert old in t, 'nw_pci match anchor missing'
-          p.write_text(t.replace(old, new, 1))
-          print('Patched nw_pci.c for WCN7860 0x110e -> 0x1107 id_table entry')
+          t = t.replace(old, new, 1)
+          p.write_text(t)
+          print('Patched nw_pci.c for WCN7860 0x110e -> 0x1107 id_table and claim config read')
           PY
       - name: Prebuild Ath12k Wi-Fi kernel objects
         if: ${{ !inputs.preflight_only }}
