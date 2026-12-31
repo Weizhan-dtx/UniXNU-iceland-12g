@@ -65,7 +65,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: iceland-12g-${{ github.ref }}
