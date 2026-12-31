@@ -55,3 +55,29 @@ void native_aks_call_detail(uint32_t selector, uint32_t scalar_in_count, uint64_
 }
 
 } // extern "C"
+
+// Weak fallback definitions for optional PSCI/DPU symbols referenced by upstream power drivers
+// under this core's ld64 -undefined error policy; overridden by strong driver definitions when present.
+extern "C" {
+volatile uint64_t armcpu_psci_idle_entries[8] __attribute__((weak)) = {};
+volatile uint32_t armcpu_psci_idle_fails[8] __attribute__((weak)) = {};
+volatile uint32_t armcpu_sleep_psci_entries __attribute__((weak)) = 0;
+volatile uint32_t armcpu_sleep_psci_depth __attribute__((weak)) = 0;
+
+static void weak_write_off(char *out, uint32_t out_sz)
+{
+    if (!out || out_sz == 0u) return;
+    const char s[4] = {'o', 'f', 'f', 0};
+    for (uint32_t i = 0; i < out_sz && i < 4u; ++i) out[i] = s[i];
+    if (out_sz > 4u) out[3] = 0;
+}
+
+void iceland_dpu_ov_stat(char *out, uint32_t out_sz) __attribute__((weak));
+void iceland_dpu_ov_stat(char *out, uint32_t out_sz) { weak_write_off(out, out_sz); }
+void iceland_dpu_topo_stat(char *out, uint32_t out_sz) __attribute__((weak));
+void iceland_dpu_topo_stat(char *out, uint32_t out_sz) { weak_write_off(out, out_sz); }
+void iceland_dpu_vblank_stat(char *out, uint32_t out_sz) __attribute__((weak));
+void iceland_dpu_vblank_stat(char *out, uint32_t out_sz) { weak_write_off(out, out_sz); }
+int iceland_dpu_ov_enable_set(int en) __attribute__((weak));
+int iceland_dpu_ov_enable_set(int en) { (void)en; return -1; }
+} // extern "C"

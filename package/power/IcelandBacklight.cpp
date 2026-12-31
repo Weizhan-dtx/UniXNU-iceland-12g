@@ -527,7 +527,7 @@ public:
                                   kBuses[i].name, kBuses[i].sda, kBuses[i].scl);
             }
         }
-        if (!gIcUsable[0] && !gIcUsable[1]) return false;
+        if (!gIcUsable[0] && !gIcUsable[1]) iceland_power_log("[backlight] KTZ8869 I2C absent; publishing control-only service\n");
         publishService();
         return true;
     }
