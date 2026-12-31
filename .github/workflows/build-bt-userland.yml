@@ -164,12 +164,13 @@ jobs:
 
           rf = RangeFile(URL)
           zf = zipfile.ZipFile(rf)
-          bm_name = next(n for n in zf.namelist() if n.endswith('BuildManifest.plist'))
-          manifest = plistlib.loads(zf.read(bm_name))['Manifest']
+          bm = plistlib.loads(zf.read('BuildManifest.plist'))
+          print('BuildIdentities count:', len(bm['BuildIdentities']), 'ProductBuildVersion:', bm.get('ProductBuildVersion'), flush=True)
+          manifest = bm['BuildIdentities'][0]['Manifest']
           print('BuildManifest keys:', list(manifest.keys()), flush=True)
 
           candidates = []
-          for comp in ['OS', 'Cryptex1,SystemOS', 'Cryptex1,AppOS']:
+          for comp in ['Cryptex1,SystemOS', 'OS', 'BaseSystem']:
               if comp in manifest:
                   p = manifest[comp]['Info']['Path']
                   if p.endswith(('.dmg', '.aea')):
@@ -252,7 +253,16 @@ jobs:
               if found_bt:
                   break
               # detach volumes for this candidate to avoid stale mounts
-              subprocess.run(['sudo', 'pkill', '-f', 'diskimages-helper'], capture_output=True)
+              hi = subprocess.run(['hdiutil', 'info', '-plist'], capture_output=True, text=True)
+              try:
+                  hinfo = plistlib.loads(hi.stdout.encode())
+                  for img in hinfo.get('images', []):
+                      for ent in img.get('system-entities', []):
+                          mp = ent.get('mount-point')
+                          if mp and str(mp).startswith('/Volumes/'):
+                              subprocess.run(['hdiutil', 'detach', mp, '-force'], capture_output=True)
+              except Exception:
+                  pass
 
           assert found_bt, 'Could not find bluetoothd matching expected SHA256 across all IPSW candidates'
 
