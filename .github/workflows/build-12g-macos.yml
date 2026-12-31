@@ -304,6 +304,21 @@ jobs:
             echo "ICELAND_ALLOW_FW_MISMATCH=1" >> "$GITHUB_ENV"
           fi
 
+      - name: Patch Ath12k Wi-Fi PCI ID match for WCN7860 0x110e
+        if: ${{ !inputs.preflight_only }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p = Path(os.environ['SHENG_DIR']) / 'drivers/Ath12kWifi/src/nw_pci.c'
+          assert p.is_file(), f'missing {p}'
+          t = p.read_text()
+          old = 'if (id->device == g_dev.device) return drv->probe(&g_dev, id);'
+          new = 'if (id->device == g_dev.device || (g_dev.device == 0x110e && id->device == 0x1107)) return drv->probe(&g_dev, id);'
+          assert old in t, 'nw_pci match anchor missing'
+          p.write_text(t.replace(old, new, 1))
+          print('Patched nw_pci.c for WCN7860 0x110e -> 0x1107 id_table entry')
+          PY
       - name: Prebuild Ath12k Wi-Fi kernel objects
         if: ${{ !inputs.preflight_only }}
         env:
@@ -665,5 +680,5 @@ jobs:
           GH_TOKEN: ${ github.token }
         run: |
           set -euo pipefail
-          gh release view desktop-fix3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create desktop-fix3 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "desktop-fix3" --notes "Cloud desktop-fix build artifacts (boot-opd2513-embedded.img)" || true
-          gh release upload desktop-fix3 "$RUNNER_TEMP/embedded-boot/boot-opd2513-embedded.img" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view ci-kernel-v1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create ci-kernel-v1 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "desktop-fix3" --notes "Cloud desktop-fix build artifacts (boot-opd2513-embedded.img)" || true
+          gh release upload ci-kernel-v1 "$RUNNER_TEMP/embedded-boot/boot-opd2513-embedded.img" --repo "$GITHUB_REPOSITORY" --clobber
