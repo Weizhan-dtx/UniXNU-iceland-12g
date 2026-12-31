@@ -457,11 +457,11 @@ void bmCheckOtg(IcelandBattmgr *b) {
     }
     const bool telemetryReady = hasOnline && hasVolt && hasCap;
     const bool wantBoost = telemetryReady && (b->otg_sourcing != 0u) && !online && !partnerDfp &&
-                           (battMv >= 3600) && (soc >= 15) && (tempC >= 0 && tempC <= 45); // allow retry instead of permanent otg_refused latch
+                           !b->otg_refused && (battMv >= 3600) && (soc >= 15) && (tempC >= 0 && tempC <= 45);
 
     if (wantBoost && !b->otg_boost_on && !b->otg_boost_due && !b->otg_curr_due &&
         b->oem_in_flight_prop != kOemPropOtgBoostCurr && b->oem_in_flight_prop != kOemPropOtgBoostEn) {
-        b->otg_curr_due = 2000u; // match stock Linux / qcom_battmgr 2000mA limit for keyboard/dock inrush
+        b->otg_curr_due = 1000u;
         b->otg_boost_want = 1u;
         b->otg_boost_due = 1u;
     } else if (!wantBoost && b->otg_boost_on && !b->otg_boost_due && b->oem_in_flight_prop != kOemPropOtgBoostEn) {

@@ -657,3 +657,13 @@ jobs:
             echo "First bring-up: confirm active slot via fastboot getvar current-slot (tested unit is _a, do not flash it) and test boot.img, or"
             echo "\`fastboot boot boot-opd2513-embedded.img\` if ABL drops the boot ramdisk."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish embedded boot image to GitHub Release (permanent download)
+        if: always() && steps.embedded_boot.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${ github.token }
+        run: |
+          set -euo pipefail
+          gh release view desktop-fix3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create desktop-fix3 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "desktop-fix3" --notes "Cloud desktop-fix build artifacts (boot-opd2513-embedded.img)" || true
+          gh release upload desktop-fix3 "$RUNNER_TEMP/embedded-boot/boot-opd2513-embedded.img" --repo "$GITHUB_REPOSITORY" --clobber

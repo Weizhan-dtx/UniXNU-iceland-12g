@@ -339,8 +339,7 @@ kernel_args = [
   "fb-gpu=1",
 
   "vsync=120",
-  "vsync-fixed=1",
-  "backlight=1",
+  "data-persist=0",
 
   "dpu-direct=1",
 
