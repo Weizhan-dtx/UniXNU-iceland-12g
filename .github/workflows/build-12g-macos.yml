@@ -314,15 +314,12 @@ jobs:
           assert p.is_file(), f'missing {p}'
           t = p.read_text()
           old1 = 'int lx_pci_read_config(struct pci_dev *d, int off, int size, u32 *v) { (void)d; return nw_board->cfg_read(off, size, v); }'
-          new1 = '''int lx_pci_read_config(struct pci_dev *d, int off, int size, u32 *v) {
-  (void)d;
-  int r = nw_board->cfg_read(off, size, v);
-  if (r == 0 && g_dev.device == 0x110e) {
-    if (off == 0 && size == 4) *v = (*v & 0xffff0000u) | 0x1107u;
-    else if (off == 2 && size == 2) *v = 0x1107u;
-  }
-  return r;
-}'''
+          new1 = ('int lx_pci_read_config(struct pci_dev *d, int off, int size, u32 *v) {'
+                  ' (void)d; int r = nw_board->cfg_read(off, size, v);'
+                  ' if (r == 0 && g_dev.device == 0x110e) {'
+                  ' if (off == 0 && size == 4) *v = (*v & 0xffff0000u) | 0x1107u;'
+                  ' else if (off == 2 && size == 2) *v = 0x1107u;'
+                  ' } return r; }')
           assert old1 in t, 'nw_pci lx_pci_read_config anchor missing'
           t = t.replace(old1, new1, 1)
           old = 'if (id->device == g_dev.device) return drv->probe(&g_dev, id);'
