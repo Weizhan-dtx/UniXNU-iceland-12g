@@ -2103,12 +2103,13 @@ public:
         transferred=false;
         kickSwapQueue();
     }
-#if defined(NATIVE_LEGACY_CANCEL_SWAPS) && NATIVE_LEGACY_CANCEL_SWAPS
-    // swap_wait_gated gives up on a swap that has not completed in 5 s ("CommandWake didn't happen even after 5 seconds ... cancelling
-    // swaps") and calls this first, then cancels its own queue. Forget the swaps this class tracks: a GPU copy that ends later finds no
-    // request (finishGpuSwap), a request the family cancelled is no longer its queue's head, so nothing completes twice and the next
-    // frame is not held behind the cancelled one. The family only logs the result; the slot used to be a guard that panicked.
-    bool cancelSwapsAfterTimeout() override {
+    // macOS 27.3: slot 367 protectionBits (0 = no hardware protected content, avoid CPU-unmappable protected surfaces).
+    uint64_t protectionBits() override {return 0;}
+    // macOS 27.3: slot 470 is are_timings_enabled() (const predicate, also called by disp_has_no_clients_gated).
+    // Never wipe pending swap or queue state from are_timings_enabled().
+    bool are_timings_enabled() const override {return false;}
+    // macOS 27.3: slot 471 is clear_up_swap_queue_gated() (timeout/cancel cleanup path).
+    void clear_up_swap_queue_gated() override {
         native_legacy_swap_timeouts=native_legacy_swap_timeouts+1;
         disarmFenceWatch();
         if(fenceTimer)fenceTimer->cancelTimeout();
@@ -2124,15 +2125,7 @@ public:
         fenceFor=nullptr;fenceTarget=0;fenceSince=0;fenceCaptured=false;fenceSlow=false;traceGpuComplete=false;
         for(unsigned i=0;i<8;++i){validated[i]=nullptr;validatedAt[i]=0;validatedAtMach[i]=0;traceRequestIds[i]=0;}
         gpuRequest=nullptr;gpuRetired=false;transferred=false;pendingSwapTime=0;timedKickDeferred=false;
-#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
-        // macOS names this slot are_timings_enabled: disp_has_no_clients_gated reprograms the display with a dummy swap when it is
-        // true. The virtual-machine display answers false, as a display with no timing generator does.
-        return false;
-#else
-        return true;
-#endif
     }
-#endif
 #if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
     // macOS: the family calls this slot (notify_swap_done_gated) as the current swap completes. Its swap info goes to the clients
     // that asked for it (swap_info_notify_dispatch_gated, which calls doSwapInfoNotify per request) unless notifications are held,

@@ -291,7 +291,8 @@ def main():
 
     renames = []
     for base, (name, suffix) in abi['names'].items():
-        mangled = f'_ZN25IOMobileFramebufferLegacy{len(name)}{name}{suffix}'
+        cv = 'K' if PROTOTYPES.get(base, '').endswith(' const') else ''
+        mangled = f'_ZN{cv}25IOMobileFramebufferLegacy{len(name)}{name}{suffix}'
         slot = abi['methods'].get(base) or int(base[len('opaque'):])
         require(discriminator(mangled) == slots[slot][1], f'Name {name} diversity mismatch at slot {slot}')
         renames.append(f'#define {base} {name}\n')
@@ -304,6 +305,9 @@ def main():
         f"static constexpr unsigned kLegacySwapInfoTime={D.get('swap_info_time', 0)},kLegacySwapInfoHeld={D.get('swap_info_held', 0)};\n"
         f"static constexpr unsigned kNotifyAsyncReference={N.get('async_reference', 0)},kNotifyMask={N.get('mask', 0)},kNotifyLastTime={N.get('last_time', 0)};\n"
     )
+    clear_queue_define = ('#define NATIVE_LEGACY_CLEAR_SWAP_QUEUE 1\n'
+        if 'clear_up_swap_queue_gated' in abi['methods'] else '#define NATIVE_LEGACY_CANCEL_SWAPS 1\n')
+    protection_define = '#define NATIVE_LEGACY_PROTECTION_BITS 1\n' if 'protectionBits' in abi['methods'] else ''
     header = f'''// SPDX-License-Identifier: BSD-2-Clause-Patent
 // Generated for arm64e macOS 27.3 (26C5035r) from {abi_path.name}.
 #pragma once
@@ -316,8 +320,7 @@ static constexpr unsigned kLegacyVsyncClients={D['vsync_clients']};
 static constexpr unsigned kRequestRect0={R['rect0']},kRequestRect1={R['rect1']},kRequestMasks={R['masks']},kRequestOptions={R['options']},kRequestDims={R['dims']},kRequestSurfaces={R['surfaces']},kRequestNext={R['next']};
 #define NATIVE_LEGACY_LEAVES(LEAF) {leaves}
 #define NATIVE_LEGACY_DEFAULT_SURFACE 1
-#define NATIVE_LEGACY_CANCEL_SWAPS 1
-{macos_constants}static constexpr unsigned kLegacyDefaultSurface={D['default_surface']};
+{clear_queue_define}{protection_define}{macos_constants}static constexpr unsigned kLegacyDefaultSurface={D['default_surface']};
 {''.join(renames)}class IOMobileFramebufferLegacy : public IOService {{
  OSDeclareAbstractStructors(IOMobileFramebufferLegacy)
  unsigned char originalPrivate[{abi['instance_size']}-sizeof(IOService)];

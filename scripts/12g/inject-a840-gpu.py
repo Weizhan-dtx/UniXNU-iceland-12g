@@ -284,6 +284,32 @@ def main():
     # nm_check_publish_marker() returns NO and initWithAcceleratorPort: returns nil -> WindowServer aborts after ~30s.
     # Kernel writes GPUBundles/* to /Library/GPUBundles and applies rootless KernelExtensionManagement protection.
     entries['GPUBundles/NativeAdrenoMetal.publish'] = (0o644, b'1\n')
+
+    # ---- AutoLogin + stay-awake integration (official make-macos-autologin-addon.py layout) ----
+    import plistlib
+    prefix = 'Library/Application Support/UniXNU/AutoLogin/'
+    al_user = 'unixnu'
+    al_pass = 'unixnu123456'
+    key = bytes.fromhex('7d895223d2bcddeaa3b91f')
+    encoded = al_pass.encode() + b'\0'
+    encoded += bytes(-len(encoded) % 12)
+    encoded = bytes(value ^ key[index % len(key)] for index, value in enumerate(encoded))
+    installer_b = b'#!/bin/sh\nset -eu\n/bin/mkdir -p /Users/Shared/unixnu-test\nexec >>/Users/Shared/unixnu-test/daemon.log 2>&1\n/bin/date -u\nbase=\'/Library/Application Support/UniXNU/AutoLogin\'\nuser=$(/bin/cat "$base/user")\n/usr/bin/id "$user" >/dev/null\n/usr/bin/pmset -a displaysleep 0 sleep 0 || /usr/bin/logger -t UniXNUAutoLogin \'pmset failed\'\n/usr/bin/sudo -H -u "$user" /usr/bin/defaults -currentHost write com.apple.screensaver idleTime -int 0 || :\n/usr/bin/mdutil -a -i off >/dev/null 2>&1 || :\nchanged=0\nif ! /usr/bin/cmp -s "$base/kcpassword" /private/etc/kcpassword; then\n    /usr/bin/install -o root -g wheel -m 600 "$base/kcpassword" /private/etc/kcpassword\n    changed=1\nfi\ncurrent=$(/usr/bin/defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2>/dev/null || :)\nif [ "$current" != "$user" ]; then\n    /usr/bin/defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser -string "$user"\n    changed=1\nfi\nlocked=$(/usr/bin/defaults read /Library/Preferences/com.apple.loginwindow autoLoginUserScreenLocked 2>/dev/null || :)\nif [ "$locked" != 0 ]; then\n    /usr/bin/defaults write /Library/Preferences/com.apple.loginwindow autoLoginUserScreenLocked -bool false\n    changed=1\nfi\n/usr/bin/logger -t UniXNUAutoLogin "Automatic login configured for $user"\n/bin/echo "Automatic login configured for $user; changed=$changed"\nif [ "$changed" = 1 ]; then\n    /usr/bin/killall -TERM loginwindow 2>/dev/null || :\nfi\n'
+    job = dict(Label='org.unixnu.autologin', RunAtLoad=True,
+               ProgramArguments=['/bin/sh', '/' + prefix + 'install.sh'])
+    awake = dict(Label='org.unixnu.desktop-awake', RunAtLoad=True, KeepAlive=True,
+                 ProgramArguments=['/usr/bin/caffeinate', '-d', '-i', '-s'])
+    al_files = [
+        (prefix + 'user', 0o600, (al_user + '\n').encode()),
+        (prefix + 'kcpassword', 0o600, encoded),
+        (prefix + 'install.sh', 0o700, installer_b),
+        ('Library/LaunchDaemons/org.unixnu.autologin.plist', 0o644, plistlib.dumps(job)),
+        ('Library/LaunchDaemons/org.unixnu.desktop-awake.plist', 0o644, plistlib.dumps(awake)),
+    ]
+    for name, mode, data in al_files:
+        entries[name] = (mode, data)
+    log(f'AutoLogin addon files merged ({len(al_files)} entries), entries now {len(entries)}')
+
     merged_addon = build_addon(entries)
     merged_addon_path = work / 'gpuaddon-a840.bin'
     merged_addon_path.write_bytes(merged_addon)
