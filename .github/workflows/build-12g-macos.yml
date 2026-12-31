@@ -310,9 +310,9 @@ jobs:
           python3 - <<'PY'
           import os
           from pathlib import Path
-          p = Path(os.environ['SHENG_DIR']) / 'drivers/Ath12kWifi/src/nw_pci.c'
-          assert p.is_file(), f'missing {p}'
-          t = p.read_text()
+          sp = Path(os.environ['SHENG_DIR']) / 'drivers/Ath12kWifi/src/nw_pci.c'
+          assert sp.is_file(), f'missing {sp}'
+          t = sp.read_text()
           old1 = 'int lx_pci_read_config(struct pci_dev *d, int off, int size, u32 *v) { (void)d; return nw_board->cfg_read(off, size, v); }'
           new1 = ('int lx_pci_read_config(struct pci_dev *d, int off, int size, u32 *v) {'
                   ' (void)d; int r = nw_board->cfg_read(off, size, v);'
@@ -320,14 +320,34 @@ jobs:
                   ' if (off == 0 && size == 4) *v = (*v & 0xffff0000u) | 0x1107u;'
                   ' else if (off == 2 && size == 2) *v = 0x1107u;'
                   ' } return r; }')
-          assert old1 in t, 'nw_pci lx_pci_read_config anchor missing'
-          t = t.replace(old1, new1, 1)
+          if old1 in t:
+              t = t.replace(old1, new1, 1)
           old = 'if (id->device == g_dev.device) return drv->probe(&g_dev, id);'
           new = 'if (id->device == g_dev.device || (g_dev.device == 0x110e && id->device == 0x1107)) return drv->probe(&g_dev, id);'
-          assert old in t, 'nw_pci match anchor missing'
-          t = t.replace(old, new, 1)
-          p.write_text(t)
-          print('Patched nw_pci.c for WCN7860 0x110e -> 0x1107 id_table and claim config read')
+          if old in t:
+              t = t.replace(old, new, 1)
+          assert 'g_dev.device == 0x110e && id->device == 0x1107' in t
+          sp.write_text(t)
+          # Patch build-ath12k-wifi.py to override window_reg_addr to 0x3278 (WINDOW_REG_ADDRESS_QCC2072) on WCN7860 before compiling
+          bp = Path(os.environ['SHENG_DIR']) / 'scripts/build-ath12k-wifi.py'
+          btxt = bp.read_text()
+          anchor = "subprocess.run(['bash', str(module / 'tools/prepare.sh')], check=True, stdout=subprocess.DEVNULL)"
+          assert anchor in btxt, 'build-ath12k-wifi.py prepare.sh anchor missing'
+          inject_lines = [
+              anchor,
+              "_w7 = module / 'out/ath12k-src/wifi7/pci.c'",
+              "_wt = _w7.read_text()",
+              "_cs = _wt.index('case WCN7850_DEVICE_ID:')",
+              "_wa = _wt.index('ab_pci->window_reg_addr = WINDOW_REG_ADDRESS;', _cs)",
+              "_wt = _wt[:_wa] + 'ab_pci->window_reg_addr = (pdev->device == 0x110e) ? WINDOW_REG_ADDRESS_QCC2072 : WINDOW_REG_ADDRESS;' + _wt[_wa+len('ab_pci->window_reg_addr = WINDOW_REG_ADDRESS;'):]",
+              "assert 'WINDOW_REG_ADDRESS_QCC2072' in _wt and 'pdev->device == 0x110e' in _wt",
+              "_w7.write_text(_wt)",
+              "print('Patched wifi7/pci.c WCN7860 window_reg_addr to 0x3278 before compile')",
+          ]
+          inject = '\n'.join(inject_lines)
+          btxt = btxt.replace(anchor, inject, 1)
+          bp.write_text(btxt)
+          print('Patched nw_pci.c and build-ath12k-wifi.py for WCN7860 window register 0x3278')
           PY
       - name: Prebuild Ath12k Wi-Fi kernel objects
         if: ${{ !inputs.preflight_only }}

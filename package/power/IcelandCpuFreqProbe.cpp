@@ -559,7 +559,7 @@ void cpufreqWorker(void *arg, wait_result_t) {
                 const uint32_t pmPoll = __atomic_load_n(&iceland_perf_mode, __ATOMIC_RELAXED);
                 const uint32_t pollMs = (pmPoll == 0u && !anyBoost0) ? (atIdle ? 200u : 40u)
                                       : (pmPoll == 1u && !anyBoost0) ? (atIdle ? 140u : 25u)
-                                      : (atIdle ? 100u : 25u);
+                                      : (atIdle ? 20u : 15u);
                 uint64_t deadline = 0;
                 clock_interval_to_deadline(pollMs, NSEC_PER_MSEC, &deadline);
                 (void)assert_wait_deadline(event_t(&gBoostWait), THREAD_UNINT, deadline);
@@ -718,7 +718,10 @@ void cpufreqWorker(void *arg, wait_result_t) {
                         if (gpuMaxFloor > floor) floor = gpuMaxFloor;
                     }
                 } else if (perfHigh) {
-                    // Performance (Mode 2): capped ~2.96 / 3.21 GHz with smooth proportional boost.
+                    // Performance (Mode 2): keep a responsive minimum floor (~60% OPP ~2.2-2.6GHz) even without touch inputBoost
+                    // so Bluetooth mouse / keyboard / window animations never start from 134 MHz idle OPP.
+                    const uint32_t perfBaseFloor = pctLvl(d, 60u);
+                    if (perfBaseFloor > floor) floor = perfBaseFloor;
                     if (inputBoost && inputFloorPerf[d] > floor) floor = inputFloorPerf[d];
                     if (gpuHeavy) {
                         const uint32_t gpuPerfFloor = pctLvl(d, (d == 1u) ? 62u : 64u);
