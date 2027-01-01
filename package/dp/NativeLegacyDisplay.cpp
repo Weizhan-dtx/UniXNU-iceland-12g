@@ -3185,7 +3185,7 @@ public:
                 }
                 if(!dpoModes)timingsDone=false;
             } else if(dfpsMulti) {
-                static const unsigned kDfpsRates[4]={144u,120u,90u,60u};
+                static const unsigned kDfpsRates[4]={120u,120u,120u,120u}; // native panel timing fixed at 120Hz; all modes report true 120Hz
                 const uint32_t hTotal=width+160,vTotal=height+23;
                 for(uint32_t i=0;i<4u && timingsDone;++i) {
                     const unsigned rhz=kDfpsRates[i];
@@ -3646,7 +3646,7 @@ public:
             return kIOReturnSuccess;
         }
         if(&iceland_dpu_dfps_set) {
-            static const uint32_t kDfpsRates[4]={144u,120u,90u,60u};
+            static const uint32_t kDfpsRates[4]={120u,120u,120u,120u}; // native 120Hz lock
             if(timingID<kDisplayTimingID || timingID>=kDisplayTimingID+4u)return kIOReturnBadArgument;
             uint32_t nhz=kDfpsRates[timingID-kDisplayTimingID];
             const uint32_t cur=(&iceland_dpu_dfps_hz)?iceland_dpu_dfps_hz():vsyncHz;
@@ -3657,7 +3657,8 @@ public:
             IOWorkLoop *loop=getWorkLoop();
             auto rateAct=[](OSObject *owner,void *arg,void *,void *,void *)->IOReturn {
                 NativeLegacyDisplay *self=static_cast<NativeLegacyDisplay *>(owner);
-                const unsigned rhz=*static_cast<unsigned *>(arg);
+                const unsigned actualHz=(&iceland_dpu_dfps_hz)?iceland_dpu_dfps_hz():120u;
+                const unsigned rhz=(actualHz>=30u && actualHz<=240u)?actualHz:120u;
                 self->vsyncHz=rhz;
                 nanoseconds_to_absolutetime(1000000000ull/rhz,&self->vsyncInterval);
                 return kIOReturnSuccess;
