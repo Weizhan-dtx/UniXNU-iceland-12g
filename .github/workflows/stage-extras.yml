@@ -1,0 +1,86 @@
+name: Stage Dynamic Island app and CoreFP libs (ubuntu)
+'on':
+  workflow_dispatch: {}
+permissions:
+  contents: write
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - name: Download liquid-notch prebuilt zip and upload to release
+      run: |
+        set -euo pipefail
+        mkdir -p /tmp/stage
+        curl -fsSL --retry 3 "https://github.com/fellipegoncalvesleite/liquid-notch/releases/download/v1.1.2/Liquid-Notch-1.1.2.zip" -o /tmp/stage/Liquid-Notch-1.1.2.zip
+        python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/stage/Liquid-Notch-1.1.2.zip'); print([n for n in z.namelist() if n.endswith('Info.plist')][:5])"
+        gh release create island-extras-v1 --repo "$GITHUB_REPOSITORY" --title "Island app & CoreFP staging" --notes "Staging assets only (not source)" || true
+        gh release upload island-extras-v1 /tmp/stage/Liquid-Notch-1.1.2.zip --repo "$GITHUB_REPOSITORY" --clobber
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    - name: Try fetching Android Apple Music APK and extracting CoreFP ELF libs
+      continue-on-error: true
+      run: |
+        python3 - <<'PY'
+        import subprocess, zipfile, struct, io, tarfile, hashlib, urllib.request, re, os
+        from pathlib import Path
+        out = Path('/tmp/stage/corefp'); out.mkdir(parents=True, exist_ok=True)
+        want = ['libCoreFP.so','libCoreADI.so','libFPDIFor3P.so','libCoreLSKD.so','libstoreapi.so','libc++_shared.so']
+        ua = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+        apk_paths = []
+        urls = [
+            'https://d.apkpure.com/b/APK/com.apple.android.music?version=latest',
+            'https://d.apkpure.net/b/APK/com.apple.android.music?version=latest',
+        ]
+        for u in urls:/n    p = Path('/tmp/stage/am.apk')
+            p.unlink(missing_ok=True)
+            r = subprocess.run(['curl', '-fL', '--retry', '2', '-m', '120', '-A', ua, '-e', 'https://apkpure.com/', u, '-o', str(p)], capture_output=True, text=True)
+            if r.returncode == 0 and p.exists() and p.stat().st_size > 20_000_000:
+                try:/n            zf = zipfile.ZipFile(p)
+                    if 'AndroidManifest.xml' in zf.namelist() and 'lib/arm64-v8a/libCoreFP.so' in zf.namelist():
+                        apk_paths.append(p)
+                        print('VALID Apple Music APK from', u, 'size', p.stat().st_size)
+                        break
+                except Exception as e:/n            print('not valid zip', u, e)
+            else:/n        print('fetch failed', u, r.returncode, r.stderr[-200:])
+        if not apk_paths:/n    # Try Uptodown direct
+            try:/n        req = urllib.request.Request('https://apple-music.en.uptodown.com/android/download', headers={'User-Agent': ua})
+                html = urllib.request.urlopen(req, timeout=30).read().decode('utf-8', 'ignore')
+                m = re.search(r'data-url="([^"]+)"', html)
+                print('uptodown html len', len(html), 'data-url', m.group(1) if m else None)
+                if m:/n            du = m.group(1)
+                    if du.startswith('/'):
+                        du = 'https://apple-music.en.uptodown.com' + du
+                    p = Path('/tmp/stage/am_ud.apk')
+                    subprocess.run(['curl', '-fL', '-m', '120', '-A', ua, du, '-o', str(p)], check=False)
+                    if p.exists() and p.stat().st_size > 20_000_000:
+                        try:/n                    zf = zipfile.ZipFile(p)
+                            if 'lib/arm64-v8a/libCoreFP.so' in zf.namelist():
+                                apk_paths.append(p)
+                                print('VALID APK from uptodown, size', p.stat().st_size)
+                        except Exception as e:/n                    print('uptodown zip check err', e)
+            except Exception as e:/n        print('uptodown err', e)
+        if not apk_paths:/n    raise SystemExit('Could not fetch Apple Music APK from configured public mirrors')
+        zf = zipfile.ZipFile(apk_paths[0])
+        for name in want:/n    ent = f'lib/arm64-v8a/{name}'
+            if ent in zf.namelist():
+                data = zf.read(ent)
+                assert data[:4] == b'\x7fELF' and struct.unpack_from('<H', data, 18)[0] == 183, f'{name} not ELF AArch64'
+                (out / name).write_bytes(data)
+                print('extracted', name, len(data), hashlib.sha256(data).hexdigest()[:16])
+        assert (out / 'libCoreFP.so').exists()
+        with tarfile.open('/tmp/stage/corefp-libs.tar.gz', 'w:gz') as tf:/n    for f in sorted(out.glob('*.so')):
+                tf.add(str(f), arcname=f.name)
+        print('packed corefp-libs.tar.gz', os.path.getsize('/tmp/stage/corefp-libs.tar.gz'))
+        PY
+    - name: Upload CoreFP libs if staged
+      if: always()
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        if [ -f /tmp/stage/corefp-libs.tar.gz ]; then
+          gh release create island-extras-v1 --repo "$GITHUB_REPOSITORY" --title "Island app & CoreFP staging" --notes "Staging assets only" || true
+          gh release upload island-extras-v1 /tmp/stage/corefp-libs.tar.gz --repo "$GITHUB_REPOSITORY" --clobber
+        else
+          echo 'corefp-libs.tar.gz not produced (APK mirrors blocked); will try alternative source later'
+        fi
