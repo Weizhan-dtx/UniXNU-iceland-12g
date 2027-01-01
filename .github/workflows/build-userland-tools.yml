@@ -45,6 +45,10 @@ jobs:
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.padinstaller "$OUTD/PadInstaller.app"
           codesign --verify --strict "$OUTD/PadInstaller.app"
           (cd "$OUTD" && ditto -c -k --sequesterRsrc --keepParent PadInstaller.app PadInstaller.app.zip)
+          clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc tools-src/dockshot.m -framework Cocoa -framework CoreGraphics -framework ImageIO -framework ApplicationServices -o "$OUTD/dockshot"
+          chmod 755 "$OUTD/dockshot"
+          codesign --force --sign - --pagesize 4096 --identifier com.unixnu.dockshot "$OUTD/dockshot"
+          codesign --verify --strict "$OUTD/dockshot"
           clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/btctl.m -framework Foundation -framework CoreBluetooth -framework IOBluetooth -framework IOKit             -o "$OUTD/btctl"
           chmod 755 "$OUTD/btctl"
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.btctl --entitlements tools-src/bt_ent.plist "$OUTD/btctl"
@@ -80,6 +84,7 @@ jobs:
           (outd / 'PadMonitor.cdhash').write_text(cdhash20(outd / 'PadMonitor.app/Contents/MacOS/PadMonitor') + '\n')
           (outd / 'PadKeyboard.cdhash').write_text(cdhash20(outd / 'PadKeyboard.app/Contents/MacOS/PadKeyboard') + '\n')
           (outd / 'PadInstaller.cdhash').write_text(cdhash20(outd / 'PadInstaller.app/Contents/MacOS/PadInstaller') + '\n')
+          (outd / 'dockshot.cdhash').write_text(cdhash20(outd / 'dockshot') + '\n')
           (outd / 'btctl.cdhash').write_text(cdhash20(outd / 'btctl') + '\n')
           (outd / 'odpw.cdhash').write_text(cdhash20(outd / 'odpw') + '\n')
           (outd / 'cfgfix.cdhash').write_text(cdhash20(outd / 'cfgfix') + '\n')
@@ -88,6 +93,7 @@ jobs:
           print('PM20=' + (outd / 'PadMonitor.cdhash').read_text().strip())
           print('KB20=' + (outd / 'PadKeyboard.cdhash').read_text().strip())
           print('PK20=' + (outd / 'PadInstaller.cdhash').read_text().strip())
+          print('DS20=' + (outd / 'dockshot.cdhash').read_text().strip())
           print('BT20=' + (outd / 'btctl.cdhash').read_text().strip())
           PY
       - name: Build official unixnu-wpa_supplicant (sheng backend, macOS)

@@ -193,8 +193,11 @@ static void writeTccGrants(void) {
             for (NSString *c in @[@"com.unixnu.btctl", @"com.apple.systemsettings", @"com.apple.SystemSettings", @"com.apple.preferences.Bluetooth", @"com.apple.BluetoothSetupAssistant"]) {
                 tccInsert(db, svc, c, 0, &okCount);
             }
-            for (NSString *c in @[@"/private/var/ngpu/bin/btctl", @"/System/Applications/System Settings.app", @"/System/Applications/System Settings.app/Contents/MacOS/System Settings"]) {
+            for (NSString *c in @[@"/private/var/ngpu/bin/btctl", @"/System/Applications/System Settings.app", @"/System/Applications/System Settings.app/Contents/MacOS/System Settings", @"/System/Library/ExtensionKit/Extensions/Bluetooth.appex", @"/System/Library/ExtensionKit/Extensions/Bluetooth.appex/Contents/MacOS/Bluetooth"]) {
                 tccInsert(db, svc, c, 1, &okCount);
+            }
+            for (NSString *c in @[@"com.apple.Bluetooth", @"com.apple.BluetoothSettings", @"com.apple.bluetooth.BluetoothSettings", @"com.apple.systempreferences.Bluetooth"]) {
+                tccInsert(db, svc, c, 0, &okCount);
             }
         }
         for (NSString *svc in @[@"kTCCServiceAccessibility", @"kTCCServiceListenEvent"]) {
@@ -276,7 +279,7 @@ static void writeExtraPlists(void) {
     NSDictionary *pmOld = readDict(@"/Users/unixnu/Library/Preferences/com.unixnu.padmonitor.plist");
     NSMutableDictionary *pm = [pmOld mutableCopy];
     pm[@"IcelandPerfMode"] = @1;
-    pm[@"IcelandRefreshHz"] = @144;
+    pm[@"IcelandRefreshHz"] = @120;
     pm[@"CompactMenuBar"] = @YES;
     pm[@"WidgetPinned"] = @YES;
     pm[@"AutoPowerProfile"] = @NO;

@@ -2270,9 +2270,9 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
     [self refreshHardware];
     [self pollAudioStatus];
 
-    // Resident quick card on launch (user asked widget be 常驻, no auto-hide on outside click).
+    // Manual-only console: do NOT auto-open the floating card on launch; user taps menu bar icon to open when testing.
     self.widgetPinned = YES;
-    [self showFloatingWidget];
+    [self hideFloatingWidget];
     [self syncTimersForVisibility];
 }
 
@@ -2414,11 +2414,12 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
     panel.delegate = self;
     panel.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary);
 
-    // Solid dark rounded card (no NSVisualEffectView blur fog, no shadow rings on custom Metal driver).
-    NSView *bg = [[NSView alloc] initWithFrame:frame];
-    bg.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    // Liquid Glass material card (restored as user requested; no window shadow rings).
+    NSVisualEffectView *bg = [[NSVisualEffectView alloc] initWithFrame:frame];
+    bg.material = NSVisualEffectMaterialHUDWindow;
+    bg.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    bg.state = NSVisualEffectStateActive;
     bg.wantsLayer = YES;
-    bg.layer.backgroundColor = [NSColor colorWithSRGBRed:0.12 green:0.13 blue:0.16 alpha:1.0].CGColor;
     bg.layer.cornerRadius = 18.0;
     bg.layer.masksToBounds = YES;
     bg.layer.borderWidth = 1.0;
