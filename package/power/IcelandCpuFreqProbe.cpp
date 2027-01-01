@@ -608,8 +608,8 @@ void cpufreqWorker(void *arg, wait_result_t) {
                 __atomic_fetch_add(&gCpuTempChecks, 1u, __ATOMIC_RELEASE);
                 int32_t effEmerg = 915, effTooHot = 865, effHot = 825, effCool = 765;
                 if (pMode == 3u) {
-                    effEmerg = 960; effTooHot = 925; effHot = 885; effCool = 830;
-                    if (thUnlock) { effEmerg = 990; effTooHot = 955; effHot = 915; effCool = 860; }
+                    effEmerg = 915; effTooHot = 865; effHot = 825; effCool = 765;
+                    if (thUnlock) { effEmerg = 985; effTooHot = 950; effHot = 910; effCool = 855; }
                 } else if (pMode == 2u) {
                     effEmerg = 935; effTooHot = 895; effHot = 855; effCool = 795;
                 } else if (pMode == 0u) {
@@ -696,7 +696,11 @@ void cpufreqWorker(void *arg, wait_result_t) {
                 if (!domTarget[d]) continue;
                 uint32_t effCap = thermalCap[d];
                 if (lpmActive && lpmCapLvl[d] < effCap) effCap = lpmCapLvl[d];
-                if (balMode && balCapLvl[d] < effCap) effCap = balCapLvl[d]; // Balanced cap applies also during touch (no 4.4GHz heat runaway)
+                // Hard sustained power ceiling: 4.4GHz draws 3x power of 2.8GHz and trips 100C wall in <1s on passive cooling.
+                // Cap sustained OPP to ~70% (~2.6GHz) for everyday modes (0/1/2), ~78% (~3.0GHz) for mode 3; touch still ramps in <10ms to cap.
+                const uint32_t sustainedMax = thUnlock ? domTarget[d] : pctLvl(d, (pMode >= 3u) ? 78u : 70u);
+                if (sustainedMax < effCap) effCap = sustainedMax;
+                if (balMode && balCapLvl[d] < effCap) effCap = balCapLvl[d];
                 if (perfHigh && !bootBoost && perfCapLvl[d] < effCap) effCap = perfCapLvl[d];
                 if (wakeQuiet && !bootBoost && !perfMax) {
                     if (wakeCapLpm[d] < effCap) effCap = wakeCapLpm[d];
