@@ -304,47 +304,21 @@ jobs:
             echo "ICELAND_ALLOW_FW_MISMATCH=1" >> "$GITHUB_ENV"
           fi
 
-      - name: Patch Ath12k Wi-Fi PCI ID match for WCN7860 0x110e
+      - name: Apply WCN7860 Peach native Wi-Fi patch series (9 verified patches)
         if: ${{ !inputs.preflight_only }}
         run: |
           python3 - <<'PY'
           import os
           from pathlib import Path
-          sp = Path(os.environ['SHENG_DIR']) / 'drivers/Ath12kWifi/src/nw_pci.c'
-          assert sp.is_file(), f'missing {sp}'
-          t = sp.read_text()
-          old = 'if (id->device == g_dev.device) return drv->probe(&g_dev, id);'
-          new = 'if (id->device == g_dev.device || (g_dev.device == 0x110e && id->device == 0x1107)) return drv->probe(&g_dev, id);'
-          if old in t:
-              t = t.replace(old, new, 1)
-          assert 'g_dev.device == 0x110e && id->device == 0x1107' in t
-          # Restore original unmodified lx_pci_read_config (never spoof PCI vendor/device IDs in config space; g_dev.device already holds real nw_board->device_id)
-          sp.write_text(t)
-          # Patch build-ath12k-wifi.py to set window_reg_addr = 0x3278 (WINDOW_REG_ADDRESS_QCC2072) inside case WCN7850_DEVICE_ID:
-          # (We enter case WCN7850 via 0x110e->0x1107 id alias; pci_dev->device is 0x1107 there, so match unconditionally in that case on WCN7860 hardware.)
           bp = Path(os.environ['SHENG_DIR']) / 'scripts/build-ath12k-wifi.py'
           btxt = bp.read_text()
           anchor = "subprocess.run(['bash', str(module / 'tools/prepare.sh')], check=True, stdout=subprocess.DEVNULL)"
           assert anchor in btxt, 'build-ath12k-wifi.py prepare.sh anchor missing'
-          inject_lines = [
-              anchor,
-              "_w7 = module / 'out/ath12k-src/wifi7/pci.c'",
-              "_wt = _w7.read_text()",
-              "_cs = _wt.index('case WCN7850_DEVICE_ID:')",
-              "_ce = _wt.index('case QCC2072_DEVICE_ID:', _cs)",
-              "_seg = _wt[_cs:_ce]",
-              "_oldw = 'ab_pci->window_reg_addr = WINDOW_REG_ADDRESS;'",
-              "assert _seg.count(_oldw) == 1, f'window anchor count {_seg.count(_oldw)}'",
-              "_seg = _seg.replace(_oldw, 'ab_pci->window_reg_addr = WINDOW_REG_ADDRESS_QCC2072;', 1)",
-              "_wt = _wt[:_cs] + _seg + _wt[_ce:]",
-              "assert 'case WCN7850_DEVICE_ID:' in _wt and 'ab_pci->window_reg_addr = WINDOW_REG_ADDRESS_QCC2072;' in _wt[_wt.index('case WCN7850_DEVICE_ID:'):]",
-              "_w7.write_text(_wt)",
-              "print('Patched wifi7/pci.c case WCN7850_DEVICE_ID window_reg_addr to 0x3278 unconditionally')",
-          ]
-          inject = '\n'.join(inject_lines)
+          inject_code = "# --- WCN7860 Peach patch series injection (after prepare.sh, before compile) ---\nimport re as _wre, subprocess as _wsp\n_wtree = module / 'out/ath12k-src'\n_wpdir = Path(os.environ['GITHUB_WORKSPACE']) / 'quick-wifi/patches'\n_wnames = [l.strip() for l in (Path(os.environ['GITHUB_WORKSPACE']) / 'quick-wifi/series.txt').read_text().splitlines() if l.strip()]\nfor _wn in _wnames:\n    _wpf = _wpdir / _wn\n    assert _wpf.is_file(), f'missing patch {_wpf}'\n    _wtxt = _wpf.read_text()\n    for _wtg in _wre.findall(r'^\\+\\+\\+ b/(\\S+)', _wtxt, _wre.M):\n        _wp = _wtree / _wtg\n        assert _wp.is_file(), f'{_wn}: target {_wtg} missing in out/ath12k-src'\n        if _wp.is_symlink():\n            _data = _wp.read_bytes()\n            _wp.unlink()\n            _wp.write_bytes(_data)\n    _wsp.run(['git', 'apply', '-p1', str(_wpf)], cwd=str(_wtree), check=True, env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(_wtree.parent)})\n    print('Applied WCN7860 patch OK:', _wn)\nassert len(_wnames) == 9\n(module / 'out/wcn7860-patches-applied.txt').write_text('\\n'.join(_wnames) + '\\n')"
+          inject = anchor + '\n' + inject_code
           btxt = btxt.replace(anchor, inject, 1)
           bp.write_text(btxt)
-          print('Patched nw_pci.c ID match and build-ath12k-wifi.py window 0x3278 cleanly')
+          print('Injected WCN7860 Peach 9-patch application into build-ath12k-wifi.py after prepare.sh')
           PY
       - name: Prebuild Ath12k Wi-Fi kernel objects
         if: ${{ !inputs.preflight_only }}
@@ -360,6 +334,32 @@ jobs:
           [ "$count" -gt 0 ] || { echo "::error::Ath12k prebuild produced no .o files in $out"; exit 1; }
           echo "Compiled $count Ath12k objects"
           echo "ICELAND_ATH12K_OBJS_DIR=$out" >> "$GITHUB_ENV"
+
+      - name: Build signed native Wi-Fi supplicant (wpa_supplicant sheng backend)
+        id: sup_build
+        if: ${{ !inputs.preflight_only }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          MOD="$SHENG_DIR/drivers/Ath12kWifi"
+          python3 "$MOD/tools/build-supplicant.py" --target macos --jobs 8
+          OUTD="$RUNNER_TEMP/wifi-sup"
+          rm -rf "$OUTD" && mkdir -p "$OUTD"
+          cp "$MOD/out/wpa-macos/bin/wpa_supplicant" "$OUTD/unixnu-wpa_supplicant"
+          chmod 755 "$OUTD/unixnu-wpa_supplicant"
+          codesign --force --sign - --pagesize 4096 --identifier org.unixnu.wifi.supplicant "$OUTD/unixnu-wpa_supplicant"
+          codesign --verify --strict --verbose=2 "$OUTD/unixnu-wpa_supplicant"
+          codesign -d --verbose=4 "$OUTD/unixnu-wpa_supplicant" 2> "$OUTD/codesign_info.txt"
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          t = Path(os.environ['RUNNER_TEMP'] + '/wifi-sup/codesign_info.txt').read_text()
+          m = re.search(r'^CDHash=([0-9a-f]{40})$', t, re.M)
+          assert m, 'no CDHash found in codesign output'
+          Path(os.environ['RUNNER_TEMP'] + '/wifi-sup/cdhash.txt').write_text(m.group(1) + '\n')
+          print('SUPPLICANT_CDHASH=' + m.group(1))
+          PY
 
       - name: Restore cached Data seed
         if: ${{ !inputs.preflight_only && inputs.data_seed_url == '' }}
@@ -752,10 +752,13 @@ jobs:
           GH_TOKEN: ${ github.token }
         run: |
           set -euo pipefail
-          gh release view rel-12g-v2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create rel-12g-v2 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "OPD2513 12G DPU4L+WiFi+SuperVOOC+QuickPM" --notes "ci-kernel-v2 build artifacts" || true
-          gh release upload rel-12g-v2 "$RUNNER_TEMP/embedded-boot/boot-opd2513-embedded.img" --repo "$GITHUB_REPOSITORY" --clobber || true
+          gh release view rel-12g-v3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create rel-12g-v3 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "OPD2513 12G DPU4L+WiFi+SuperVOOC+QuickPM" --notes "ci-kernel-v2 build artifacts" || true
+          gh release upload rel-12g-v3 "$RUNNER_TEMP/embedded-boot/boot-opd2513-embedded.img" --repo "$GITHUB_REPOSITORY" --clobber || true
           if [ -f "$RUNNER_TEMP/embedded-boot/PadMonitor.app.zip" ]; then
-            gh release upload rel-12g-v2 "$RUNNER_TEMP/embedded-boot/PadMonitor.app.zip" "$RUNNER_TEMP/embedded-boot/PadMonitor.cdhash" --repo "$GITHUB_REPOSITORY" --clobber || true
+            gh release upload rel-12g-v3 "$RUNNER_TEMP/embedded-boot/PadMonitor.app.zip" "$RUNNER_TEMP/embedded-boot/PadMonitor.cdhash" --repo "$GITHUB_REPOSITORY" --clobber || true
+          fi
+          if [ -f "$RUNNER_TEMP/wifi-sup/unixnu-wpa_supplicant" ]; then
+            gh release upload rel-12g-v3 "$RUNNER_TEMP/wifi-sup/unixnu-wpa_supplicant" "$RUNNER_TEMP/wifi-sup/cdhash.txt" --repo "$GITHUB_REPOSITORY" --clobber || true
           fi
       - name: Upload patched PadMonitor quick app artifact
         if: ${{ !inputs.preflight_only }}
@@ -766,5 +769,17 @@ jobs:
           path: |
             ${{ runner.temp }}/embedded-boot/PadMonitor.app.zip
             ${{ runner.temp }}/embedded-boot/PadMonitor.cdhash
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Upload Wi-Fi supplicant binary and cdhash artifact
+        if: ${{ steps.sup_build.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: wifi-supplicant-v3
+          path: |
+            ${{ runner.temp }}/wifi-sup/unixnu-wpa_supplicant
+            ${{ runner.temp }}/wifi-sup/cdhash.txt
           retention-days: 14
           if-no-files-found: warn

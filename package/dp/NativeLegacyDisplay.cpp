@@ -3695,14 +3695,7 @@ public:
         fenceFor=nullptr;fenceTarget=0;fenceSince=0;fenceCaptured=false;fenceSlow=false;traceGpuComplete=false;
         {SwapStateGuard g;for(unsigned i=0;i<kValidatedCap;++i){validated[i]=nullptr;validatedAt[i]=0;validatedAtMach[i]=0;traceRequestIds[i]=0;}}
         gpuRequest=nullptr;gpuRetired=false;transferred=false;pendingSwapTime=0;timedKickDeferred=false;
-#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
-        // macOS names this slot are_timings_enabled: disp_has_no_clients_gated reprograms the display with a dummy swap when it is
-        // true. The virtual-machine display answers false, as a display with no timing generator does.
-        return false;
-#else
-        return true;
-#endif
-        }
+    }
 #define LEAF(n) __attribute__((noreturn,noinline)) void opaque##n() override { native_legacy_backend_guard(n,this,__builtin_return_address(0)); }
     NATIVE_LEGACY_LEAVES(LEAF)
 #undef LEAF

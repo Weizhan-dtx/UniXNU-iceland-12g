@@ -899,7 +899,7 @@ extern "C" void iceland_input_boost(uint32_t ms) {
         }
     }
     if (&iceland_gpu_input_boost) {
-        iceland_gpu_input_boost(ms > 200u ? 200u : ms);
+        iceland_gpu_input_boost(ms > 450u ? 450u : ms);
     }
 }
 

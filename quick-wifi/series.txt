@@ -1,0 +1,9 @@
+0001-ath12k-wcn7860-peach.patch
+0002-ath12k-wcn7860-qdss-config.patch
+0003-ath12k-wcn7860-host-cap.patch
+0004-ath12k-awdl-rx-filter-qcc2072-layout.patch
+0006-ath12k-dp-rx-purge-incomplete-msdu.patch
+0010-ath12k-ring-index-guards.patch
+0011-ath12k-awdl-reinject-amsdu-subframes.patch
+0012-ath12k-station-txpower-per-vdev.patch
+0013-ath12k-no-asynchronous-sbs.patch
