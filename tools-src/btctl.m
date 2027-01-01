@@ -57,7 +57,19 @@ static NSString *hexOfStr(NSString *s) {
     }
     if (!self.classicStarted) {
         self.classicStarted = YES;
-        self.classicStarted = YES;
+        @try {
+            IOBluetoothDeviceInquiry *inq = [[IOBluetoothDeviceInquiry alloc] init];
+            if (inq) {
+                IOReturn rc = [inq start];
+                printf("BT_CLASSIC_INQUIRY_START_RC=%d\n", (int)rc); fflush(stdout);
+                // Keep inquiry alive in associated dictionary
+                static NSMutableArray *sInquiries = nil;
+                if (!sInquiries) sInquiries = [NSMutableArray array];
+                [sInquiries addObject:inq];
+            }
+        } @catch (NSException *ex) {
+            printf("BT_CLASSIC_EXC=%s\n", [[ex name] UTF8String]); fflush(stdout);
+        }
         // Also print already paired devices immediately
         @try {
             NSArray *paired = [IOBluetoothDevice pairedDevices];
@@ -66,7 +78,7 @@ static NSString *hexOfStr(NSString *s) {
                 if (!self.classicSeen[addr]) {
                     self.classicSeen[addr] = d;
                     NSString *nm = [d name] ?: @"(unnamed)";
-                    BOOL isP = [d isPaired];
+                    BOOL isP = [d respondsToSelector:@selector(getIsPaired)] ? ([d getIsPaired] ? YES : NO) : YES;
                     printf("BT_PAIRED_DEV name=%s hexname=%s addr=%s major=%lu minor=%lu paired=%d\n",
                            [nm UTF8String], [hexOfStr(nm) UTF8String], [addr UTF8String],
                            (unsigned long)[d getDeviceClassMajor], (unsigned long)[d getDeviceClassMinor], isP ? 1 : 0);
@@ -172,10 +184,19 @@ int main(int argc, const char *argv[]) {
         NSString *mode = argc > 2 ? [NSString stringWithUTF8String:argv[2]] : @"auto";
         BtScanner *s = [[BtScanner alloc] initWithMode:mode budget:sec];
         NSDate *end = [NSDate dateWithTimeIntervalSinceNow:sec];
+        // Start classic inquiry immediately regardless of CoreBluetooth TCC state
+        [s pollClassic];
         while ([end timeIntervalSinceNow] > 0) {
             [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
-            if (s.bleScanStarted) [s pollClassic];
+            [s pollClassic];
         }
+        @try {
+            NSArray *conn = [IOBluetoothDevice connectedDevices];
+            for (IOBluetoothDevice *d in conn) {
+                NSString *nm = [d name] ?: @"?";
+                printf("BT_CLASSIC_CONNECTED_DEV name=%s addr=%s\n", [nm UTF8String], [[d addressString] ?: @"?" UTF8String]);
+            }
+        } @catch (NSException *ex) { printf("BT_CONN_EXC=%s\n", [[ex name] UTF8String]); }
         printf("BT_SUMMARY ble=%lu classic=%lu mode=%s\n",
                (unsigned long)[s.bleSeen count], (unsigned long)[s.classicSeen count], [mode UTF8String]);
         fflush(stdout);
