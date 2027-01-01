@@ -134,6 +134,8 @@ exit 0
 '''
 
 
+pack_hook_os = [None]
+
 def apply_offline_config(mount: Path):
     now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None, microsecond=0)
     user = "unixnu"
@@ -222,11 +224,22 @@ def apply_offline_config(mount: Path):
     write_plist(uh / "Library/Application Support/com.apple.wallpaper/Store/Index.plist", widx, uid=501, gid=20)
 
     # Timezone Asia/Shanghai
-    tz_dir = mount / "private/var/db/timezone/zoneinfo/Asia"
-    tz_dir.mkdir(parents=True, exist_ok=True)
-    write_real(tz_dir / "Shanghai", b"TZif2\x00" + bytes(20) if False else Path("/usr/share/zoneinfo/Asia/Shanghai").read_bytes() if Path("/usr/share/zoneinfo/Asia/Shanghai").exists() else b"", 0o644)
-    if (tz_dir / "Shanghai").stat().st_size == 0:
-        os.unlink(tz_dir / "Shanghai")
+    tz_data = None
+    cands = []
+    if pack_hook_os[0] is not None:
+        cands += [pack_hook_os[0] / "usr/share/zoneinfo/Asia/Shanghai", pack_hook_os[0] / "var/db/timezone/zoneinfo/Asia/Shanghai"]
+    cands += [Path("/usr/share/zoneinfo/Asia/Shanghai"), Path("/var/db/timezone/zoneinfo/Asia/Shanghai")]
+    for cp in cands:
+        try:
+            if cp.is_file() and not cp.is_symlink() and cp.stat().st_size > 50:
+                tz_data = cp.read_bytes()
+                break
+        except Exception:
+            pass
+    assert tz_data and tz_data[:4] == b"TZif", "failed to locate real Asia/Shanghai TZif zoneinfo file"
+    write_real(mount / "private/var/db/timezone/zoneinfo/Asia/Shanghai", tz_data, 0o644)
+    # Native macOS marker preventing Spotlight from indexing Data volume (zero mdutil runtime commands)
+    write_real(mount / ".metadata_never_index", b"", 0o644)
     lt = mount / "private/etc/localtime"
     if os.path.lexists(lt):
         os.unlink(lt)
@@ -316,6 +329,13 @@ def main():
                 subprocess.run(["hdiutil", "detach", attached["system-entities"][0]["dev-entry"]], check=True)
             orig_pack(raw, base)
 
+        captured_os = [None]
+        orig_build = m.build
+        def build_wrap(parser, a_ns, os_mount):
+            captured_os[0] = Path(os_mount)
+            return orig_build(parser, a_ns, os_mount)
+        m.build = build_wrap
+        pack_hook_os[0] = captured_os
         m.packed_ramdisk.pack = pack_with_custom
         old_argv = sys.argv
         old_stdin = sys.stdin

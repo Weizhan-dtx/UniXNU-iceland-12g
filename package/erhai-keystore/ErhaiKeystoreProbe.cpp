@@ -3,6 +3,9 @@
 // on IOResources in place of UniXNU's state-only AppleKeyStoreState, matching Erhai's non-SEP design.
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IODeviceTreeSupport.h>
+#include <libkern/c++/OSData.h>
+#include <string.h>
 #include <libkern/OSKextLib.h>
 #include <libkern/c++/OSMetaClass.h>
 #include <mach/kmod.h>
@@ -10,8 +13,8 @@
 #include <pexpert/pexpert.h>
 
 extern kmod_info_t g_kernel_kmod_info;
-extern "C" void ks_static_init(void) __asm__("__GLOBAL__sub_I_KeyStoreStandIn.cpp") __attribute__((weak));
-extern "C" void sep_static_init(void) __asm__("__GLOBAL__sub_I_SepManagerStandIn.cpp") __attribute__((weak));
+extern "C" __attribute__((weak)) void ks_static_init(void) __asm__("__GLOBAL__sub_I_KeyStoreStandIn.cpp");
+extern "C" __attribute__((weak)) void sep_static_init(void) __asm__("__GLOBAL__sub_I_SepManagerStandIn.cpp");
 
 static volatile int g_ks_started = 0;
 static volatile int g_ks_result = -1;

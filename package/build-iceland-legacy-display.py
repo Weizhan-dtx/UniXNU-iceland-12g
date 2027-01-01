@@ -497,9 +497,12 @@ extern "C" volatile uint32_t native_ufs_dpu_state = 0;
     sep_src = pkg / 'erhai-keystore/SepManagerStandIn.cpp'
     ks_probe_src = pkg / 'erhai-keystore/ErhaiKeystoreProbe.cpp'
     stubs_src = pkg / 'erhai-keystore/CckemWeakStubs.cpp'
-    _ks_extra = ('-Wno-unused-function', '-Wno-unused-variable', '-Wno-unused-private-field',
-                 '-Wno-unused-but-set-variable', '-Wno-unused-local-typedef', '-Wno-missing-field-initializers',
-                 '-Wno-sign-compare', '-Wno-ignored-qualifiers', '-Wno-non-virtual-dtor')
+    _ks_extra = ('-Wno-unknown-warning-option', '-Wno-unused-function', '-Wno-unused-variable',
+                 '-Wno-unused-private-field', '-Wno-unused-but-set-variable', '-Wno-unused-local-typedef',
+                 '-Wno-missing-field-initializers', '-Wno-sign-compare', '-Wno-ignored-qualifiers',
+                 '-Wno-non-virtual-dtor', '-Wno-frame-larger-than', '-Wno-c++11-narrowing',
+                 '-Wno-deprecated-declarations', '-Wno-switch', '-Wno-implicit-fallthrough',
+                 '-Wno-return-type-c-linkage', '-Wno-address-of-packed-member', '-Wno-cast-qual')
     compile_cpp(ks_src, out / 'KeyStoreStandIn.o', _ks_extra)
     make_late(objcopy, out / 'KeyStoreStandIn.o', out / 'KeyStoreStandIn.late.o', 'KeyStoreStandIn.cpp')
     ks_late = out / 'KeyStoreStandIn.late.o'
