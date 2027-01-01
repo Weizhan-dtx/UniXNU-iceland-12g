@@ -489,6 +489,31 @@ extern "C" int boot_progress_pulse_anchor(uintptr_t,uint64_t,unsigned,unsigned,u
  * Remove each iceland_*_probe stub as its real driver archive is added. */
 extern "C" uint32_t native_ufs_dpu_map(unsigned,const uint64_t *,unsigned) {return 0;}
 extern "C" volatile uint32_t native_ufs_dpu_state = 0;
+// C++ linkage matches `extern void minimal_appleacm_probe(void);` in IcelandLegacyDisplayProbe.cpp.
+void minimal_appleacm_probe(void) {}
+// Legacy UTRD bridge for the 12 MCQ/IRQ primitives declared in IcelandUfsApi.h.
+// Public iceland-board-ufs-pac.patch defines the non-MCQ opd_ufs_unixnu_* / opd_ufs_bootb_* UTRD primitives
+// in pexpert/arm/pe_kprintf.c, but leaves these MCQ/IRQ symbols undefined. Author device records note MCQ
+// remains disabled (legacy UTRD path used for Gunyah EL2 compatibility); returning -1 from mq_configure
+// keeps g_mq_active=false so all I/O runs via the author-verified opd_ufs_unixnu_read/write/sync primitives.
+extern "C" int opd_ufs_unixnu_read(uint64_t rel_lba, uint32_t sectors, void *dst);
+extern "C" int opd_ufs_unixnu_write(uint64_t rel_lba, uint32_t sectors, const void *src, int fua);
+extern "C" int opd_ufs_set_fast_dma(void *va, uint64_t pa, uint32_t bytes) { return -1; }
+extern "C" void *opd_ufs_get_fast_buf(uint32_t *out_max_secs) { if (out_max_secs) *out_max_secs = 0; return nullptr; }
+extern "C" int opd_ufs_mq_configure(void *u, uint64_t up, void * const *sv, const uint64_t *sp, uint32_t n, uint32_t sb, void (*w)(uint32_t, uint32_t)) { return -1; }
+extern "C" int opd_ufs_mq_read(uint32_t slot, uint64_t rel_lba, uint32_t sectors, void *dst) { return opd_ufs_unixnu_read(rel_lba, sectors, dst); }
+extern "C" int opd_ufs_mq_write(uint32_t slot, uint64_t rel_lba, uint32_t sectors, const void *src, int fua) { return opd_ufs_unixnu_write(rel_lba, sectors, src, fua); }
+extern "C" int opd_ufs_mq_probe_coherent(const void *ref_sector0) { return 0; }
+extern "C" void opd_ufs_mq_set_coherent(int coherent) {}
+extern "C" int opd_ufs_recover(void) { return -1; }
+extern "C" void opd_ufs_irq_set_enabled(int enabled) {}
+extern "C" uint32_t opd_ufs_irq_handle(void) { return 0; }
+extern "C" int opd_ufs_slot_busy(uint32_t hw_bit) { return 0; }
+extern "C" int opd_ufs_probe_gear(char *out, size_t out_sz) {
+    const char s[] = "legacy-utrd";
+    if (out && out_sz) { unsigned i = 0; for (; i + 1 < out_sz && s[i]; ++i) out[i] = s[i]; out[i] = 0; }
+    return 0;
+}
 ''')
     compile_cpp(support_src, out / 'LegacyDisplaySupport27.o')
 
@@ -689,13 +714,12 @@ extern "C" volatile uint32_t native_ufs_dpu_state = 0;
         compile_c=compile_c, compile_cpp=compile_cpp, make_late=make_late, require=require, run=run,
     )
 
-    # 6i. MinimalAppleACM (software AppleCredentialManager for ARM64 without SEP, gated by acm=1|2|3)
-    sys.path.insert(0, str(pkg / 'acm'))
-    from build_acm import build_acm_objects
-    acm_objs = build_acm_objects(
-        pkg=pkg, out=out, objcopy=objcopy,
-        compile_c=compile_c, compile_cpp=compile_cpp, make_late=make_late,
-    )
+    # 6i. MinimalAppleACM omitted intentionally: this board runs stock com.apple.driver.AppleCredentialManager
+    # in prelink with acm_fastsim=1 (acm=0) plus Erhai AppleKeyStore. MinimalAppleACM.cpp defines C++ classes
+    # literally named AppleCredentialManager and AppleCredentialManagerUserClient, which would collide in
+    # prelink symbol/type resolution with the stock ACM kext. acm=0 never starts it anyway; the no-op
+    # minimal_appleacm_probe() stub is provided in LegacyDisplaySupport27.cpp.
+    acm_objs = []
 
     # 6j. OPD2513 SM8850P DisplayPort Alt Mode link/EDID/training driver (gated by icedp/icedp_s3/icedp_out)
     sys.path.insert(0, str(pkg / 'dp'))

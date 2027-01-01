@@ -174,7 +174,7 @@ def build_video_objects(
     vthost_src = (iris_kern / 'VtHost.cpp').read_text()
     vthost_src = vthost_src.replace(
         'int proc_selfpid(void);',
-        'int proc_selfpid(void);\nvoid iceland_vth_note(uint32_t stage, uint32_t wstage, uint32_t warg);',
+        'int proc_selfpid(void);\nextern "C" void iceland_vth_note(uint32_t stage, uint32_t wstage, uint32_t warg);',
         1,
     )
     vthost_src = vthost_src.replace(

@@ -266,7 +266,8 @@ int pFwGet(const char *path, const uint8_t **data, size_t *size) {
 }
 
 volatile uint32_t gScanDoneEvents = 0u;
-void onScanDone() {
+void onScanDone(int success) {
+    (void)success;
     __atomic_fetch_add(&gScanDoneEvents, 1u, __ATOMIC_RELEASE);
 }
 
@@ -472,8 +473,10 @@ void wifiWorker(void *arg, wait_result_t) {
             continue;
         }
         if (__atomic_exchange_n(&gWifiNeedRecover, 0u, __ATOMIC_ACQ_REL) && radioUp) {
-            int rRc = nw_wifi_trigger_recovery();
-            iceland_power_log("iceland-wifi: wake recover rc=%d\n", rRc);
+            // Pinned Ath12kWifi keeps station vdev/peer across s2idle (see IcelandWifiNet.cpp).
+            // Wake latches pending MSI bits into gMsiPending, which pPoll() already delivers
+            // via nw_wifi_irq_pending(); avoid disruptive radio re-init on wake.
+            iceland_power_log("iceland-wifi: wake resumed (s2idle station kept, MSI pending latched)\n");
         }
         const int busy = nw_wifi_step();
         if (!radioUp && nw_wifi_stats.stage >= 4u) {
