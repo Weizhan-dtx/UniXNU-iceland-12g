@@ -36,6 +36,9 @@ jobs:
           clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/btctl.m -framework Foundation -framework CoreBluetooth -framework IOBluetooth -framework IOKit             -o "$OUTD/btctl"
           chmod 755 "$OUTD/btctl"
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.btctl "$OUTD/btctl"
+          clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/odpw.m -framework Foundation -framework OpenDirectory             -o "$OUTD/odpw"
+          chmod 755 "$OUTD/odpw"
+          codesign --force --sign - --pagesize 4096 --identifier com.unixnu.odpw "$OUTD/odpw"
           python3 - <<'PY'
           import hashlib, os, struct
           from pathlib import Path
@@ -61,6 +64,8 @@ jobs:
               raise SystemExit('no CodeDirectory')
           (outd / 'PadMonitor.cdhash').write_text(cdhash20(outd / 'PadMonitor.app/Contents/MacOS/PadMonitor') + '\n')
           (outd / 'btctl.cdhash').write_text(cdhash20(outd / 'btctl') + '\n')
+          (outd / 'odpw.cdhash').write_text(cdhash20(outd / 'odpw') + '\n')
+          print('ODPW20=' + (outd / 'odpw.cdhash').read_text().strip())
           print('PM20=' + (outd / 'PadMonitor.cdhash').read_text().strip())
           print('BT20=' + (outd / 'btctl.cdhash').read_text().strip())
           PY
