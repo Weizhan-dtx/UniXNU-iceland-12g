@@ -3132,12 +3132,13 @@ public:
     // physical size comes only from the provider's dot pitch; without one it is left out, as no panel size is known here.
     bool publishDisplayAttributes(uint32_t width,uint32_t height) {
         unsigned hz=60;if(!dpOut){PE_parse_boot_argn("vsync",&hz,sizeof(hz));if(!hz || hz>240)hz=60;}
+        unsigned fixedRate=0;if(!dpOut)PE_parse_boot_argn("vsync-fixed",&fixedRate,sizeof(fixedRate));
         const bool dpo=dpOut && dpoL!=nullptr;
         const uint32_t colorimetry=dpOut?0u:16u;
         OSObject *color=native_legacy_ioav_color(2,8,0,0,0,colorimetry,false,nullptr,nullptr,nullptr,nullptr);
         OSDictionary *attributes=OSDictionary::withCapacity(16),*product=OSDictionary::withCapacity(8),*chromaticity=OSDictionary::withCapacity(3);
         OSDictionary *white=point(20493,21561),*transport=OSDictionary::withCapacity(2),*source=OSDictionary::withCapacity(5),*scaling=OSDictionary::withCapacity(2);
-        const bool dfpsMulti=!dpOut && !dpo && (&iceland_dpu_dfps_hz!=nullptr);
+        const bool dfpsMulti=!dpOut && !dpo && !fixedRate && (&iceland_dpu_dfps_hz!=nullptr);
         OSArray *colors=OSArray::withCapacity(1),*timings=OSArray::withCapacity(dpo?ICELAND_DP_MODES:(dfpsMulti?4:1)),*timingColors=OSArray::withCapacity(1);
         bool done=false;
         do {
@@ -3218,7 +3219,7 @@ public:
             if(!attributes->setObject("SupportsPQEOTF",kOSBooleanFalse) || !attributes->setObject("ProductAttributes",product) ||
                !attributes->setObject("Chromaticity",chromaticity) || !attributes->setObject("DefaultColorSpaceIsSRGB",dpOut?kOSBooleanTrue:kOSBooleanFalse) ||
                !attributes->setObject("DefaultWhitePoint",white) || !attributes->setObject("SupportsStandby",kOSBooleanTrue) ||
-               !putNumber(attributes,"ContinuousFrequencySupport",3) ||
+               !putNumber(attributes,"ContinuousFrequencySupport",fixedRate?0u:3u) ||
                !putNumber(attributes,"NativeFormatHorizontalPixels",natW) || !putNumber(attributes,"NativeFormatVerticalPixels",natH) ||
                !putNumber(attributes,"PreciseAspectRatio",((uint64_t)natW<<16)/natH))break;
             if(dpo && dpoL->edid_len>=128 && dpoL->edid[21] && dpoL->edid[22]) {

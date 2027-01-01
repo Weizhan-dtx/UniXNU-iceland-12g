@@ -128,17 +128,24 @@ text_fixups = [
   "dyld_shared_cache_arm64e.03,5b6ce84,8a782036,2a062036",
 ]
 kernel_args = [
+  "-v",
   "serial=3",
+  "debug=0x14e",
   "timebase-hz=19200000",
   "timebase-user=1",
-  "acm=0",
-  "acm_fastsim=1",
-  "offline-key-events=1",
-  "apfs-boot-shim=1",
   "cs-lazy=1",
   "boot-payload-release=1",
   "use_contiguous_hint=0",
+  "apfs-boot-shim=1",
   "opd2513-panic-reboot=1",
+  "smp=1",
+  "armcpu-spi-ipi=1",
+  "armcpu-self-ipi=1",
+  "armcpu-edge=1",
+  "acm=0",
+  "acm_fastsim=1",
+  "offline-key-events=1",
+  "aks=1",
   "iceland-gpu=11",
   "gpu-metal=1",
   "gpu-addon=1",
@@ -149,8 +156,6 @@ kernel_args = [
   "vsync=144",
   "vsync-fixed=1",
   "vsync-lock=1",
-  "gop-timed-present=1",
-  "ethernet=1",
   "fb-half=2",
   "fb-gpu=1",
   "fb-bgra=1",
@@ -168,20 +173,19 @@ kernel_args = [
   "offline-legacy-transfer=1",
   "offline-legacy-cpu-present=1",
   "offline-legacy-phase=4",
-  "touch=4",
-  "touch-hid=1",
-  "touch-split=1",
+  "ethernet=1",
   "offline-hid-input=1",
+  "touch-hid=1",
+  "touch=4",
   "usb=2",
+  "adsp=2",
+  "audio=3",
   "battery=2",
   "buttons=1",
-  "smp=1",
   "cpufreq=2",
   "wifi=3",
   "bt=2",
   "data-persist=2",
-  "amfi_get_out_of_my_way=1",
-  "cs_enforcement_disable=1",
   "opd2513-auto-reboot=540",
 ]
 
@@ -202,7 +206,7 @@ packed_data_ramdisk = true
 persistent_data = true
 
 [payload.runtime]
-# Base runtime only; scripts/12g/inject-a840-gpu.py merges A840 NativeMetal (5b5e2af2) into payload FAT.
+# Official native Metal GPU bundle built from NativeMetal iceland/a840-main into GPUBundles/ (zero Vulkan/Turnip runtime).
 gpu_addon = true
 gpu_backend = "native"
 tool = "scripts/build-boot-runtime.py"

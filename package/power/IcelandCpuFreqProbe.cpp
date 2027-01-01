@@ -23,7 +23,7 @@
 
 extern "C" {
 volatile uint32_t iceland_thermal_unlock = 0u;
-volatile uint32_t iceland_perf_mode = 1u; // 0=省电(PowerSave), 1=均衡(Balanced), 2=性能(Performance), 3=极致(Extreme)
+volatile uint32_t iceland_perf_mode = 2u; // 0=省电(PowerSave), 1=均衡(Balanced), 2=性能(Performance), 3=极致(Extreme); board default 2: load-driven dynamic DVFS without PowerSave LPM cap, thermal guard still active
 void iceland_power_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void iceland_cpufreq_probe(void);
 void iceland_cpufreq_sleep(bool entering);

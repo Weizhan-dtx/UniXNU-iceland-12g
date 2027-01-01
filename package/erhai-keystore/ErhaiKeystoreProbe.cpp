@@ -32,7 +32,11 @@ static void erhai_ks_worker(void *, wait_result_t)
             ks_static_init();
         if (sep_static_init)
             sep_static_init();
-        OSMetaClass::postModLoad(handle);
+        if (OSMetaClass::postModLoad(handle)) {
+            IOLog("ErhaiKeyStore: postModLoad failed\n");
+            g_ks_result = -11;
+            thread_terminate(current_thread());
+        }
     } else {
         IOLog("ErhaiKeyStore: preModLoad failed\n");
         g_ks_result = -10;

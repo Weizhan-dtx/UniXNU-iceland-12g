@@ -76,7 +76,7 @@ jobs:
         set -euo pipefail
         # Homebrew LLVM stays keg-only and off PATH (same policy as upstream macos.yml):
         # driver scripts find $(brew --prefix llvm)/bin themselves, kernel code uses Xcode clang.
-        brew install llvm lld mtools dtc cmake ninja pkgconf bison rustup zstd openssl@3 blacktop/tap/ipsw
+        brew install llvm lld mtools dtc cmake ninja pkgconf bison rustup zstd openssl@3 blacktop/tap/ipsw glslang flex
         if ! command -v unifdef >/dev/null; then
           brew install unifdef
           echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
@@ -93,9 +93,11 @@ jobs:
         clang --version | head -n 1
         "$(brew --prefix llvm)/bin/clang" --version | head -n 1
         python3 --version
-        for t in git make clang cmake ninja pkg-config bison unifdef ld.lld mformat mcopy dtc zstd ipsw gh jq; do
+        for t in git make clang cmake ninja pkg-config bison unifdef ld.lld mformat mcopy dtc zstd ipsw gh jq glslangValidator flex; do
           printf '%-12s %s\n' "$t" "$(command -v "$t" || echo MISSING)"
         done
+        glslangValidator --version 2>&1 | head -n 3 || true
+        flex --version 2>&1 || true
         df -h "$WORKSPACE_ROOT"
     - name: Clone UniXNU, UniXNU-sheng and patch UEFI
       env:
@@ -308,7 +310,13 @@ jobs:
         export PATH="$(brew --prefix rustup)/bin:$HOME/.cargo/bin:$PATH"
         rustup toolchain install stable --profile minimal --component rust-src
         rustup default stable
-        rustup component add rust-src --toolchain stable
+        # build-native-metal-plugin.py auto-selects 1.98.0 if present in `rustup toolchain list`.
+        # Ensure EVERY installed toolchain carries rust-src so both check_env and -Z build-std succeed.
+        for tc in $(rustup toolchain list --short); do
+          rustup component add rust-src --toolchain "$tc" || true
+        done
+        rustup toolchain list
+        rustc --version
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
     - name: Build kernel, package, UEFI firmware, payload and boot.img

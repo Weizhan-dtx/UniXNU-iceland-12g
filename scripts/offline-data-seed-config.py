@@ -89,13 +89,13 @@ def wallpaper_index(now, url):
 OBSERVER_SH = r'''#!/bin/sh
 export PATH=/usr/bin:/bin:/sbin:/usr/sbin:/usr/libexec
 i=0
-while [ $i -lt 55 ]; do
+while [ $i -lt 50 ]; do
   D=$(pgrep -x Dock | head -n 1)
   [ -n "$D" ] && break
   sleep 3
   i=$((i+1))
 done
-sleep 30
+sleep 35
 rm -f /tmp/obs.png /tmp/obs.jpg
 ( launchctl asuser 501 /usr/sbin/screencapture -x /tmp/obs.png >/tmp/obs_sc.log 2>&1 ) &
 _sp=$!
@@ -112,47 +112,49 @@ if [ ! -s /tmp/obs.png ]; then
   kill -9 $_wd 2>/dev/null || true
 fi
 if [ -s /tmp/obs.png ]; then
-  ( /usr/bin/sips -Z 1400 -s format jpeg -s formatOptions 70 /tmp/obs.png --out /tmp/obs.jpg >/dev/null 2>&1 ) &
+  ( /usr/bin/sips -Z 1280 -s format jpeg -s formatOptions 65 /tmp/obs.png --out /tmp/obs.jpg >/dev/null 2>&1 ) &
   _sp=$!
   ( sleep 10; kill -9 $_sp 2>/dev/null || true ) >/dev/null 2>&1 &
   _wd=$!
   wait $_sp 2>/dev/null || true
   kill -9 $_wd 2>/dev/null || true
 fi
-{
-  echo "OBS_DIAG_BEGIN"
-  date
-  sw_vers
-  /usr/bin/csrutil status 2>&1
-  /usr/sbin/spctl --status 2>&1
-  echo "--- Dock uid 501 defaults ---"
-  launchctl asuser 501 /usr/bin/defaults read com.apple.dock persistent-apps 2>&1 | grep -E "file-label|_CFURLString" | head -n 40
-  echo "--- WindowManager & GlobalPrefs ---"
-  launchctl asuser 501 /usr/bin/defaults read com.apple.WindowManager 2>&1 | head -n 20
-  echo "--- Managed Preferences systempolicy ---"
-  plutil -p "/Library/Managed Preferences/com.apple.systempolicy.control.plist" 2>&1
-  echo "--- AppleARMBacklight dfps ---"
-  ioreg -n AppleARMBacklight -r -w 0 2>&1 | grep -E 'dpu-dfps|brightness' | head -n 8
-  echo "--- AppleSmartBattery Perf/GPU ---"
-  ioreg -n AppleSmartBattery -r -w 0 2>&1 | grep -E '"GpuMHz"|"PerfMode"|"ThermalUnlock"|"CpuMMHz"|"CpuPMHz"|"GpuBw"' | head -n 15
-  echo "--- TOP PROCS ---"
-  ps -Ao pid,uid,state,pcpu,rss,comm -r | head -n 26
-  echo "--- KEY PROCS STATES (lsd/iconservices/akd/adid/secd/coreaudiod) ---"
-  ps -Ao pid,uid,state,pcpu,rss,comm | grep -E "lsd|iconservices|akd|adid|secd|coreaudiod|WindowServer|loginwindow|Dock|Finder|WallpaperAgent|syspolicyd" | grep -v grep
-  echo "--- FairPlay/AKS/KeyStore registry ---"
-  ioreg -c AppleKeyStore -r 2>&1 | head -n 12
-  ioreg -l 2>/dev/null | grep -i -E "FairPlayIOKit|Native keystore state" | head -n 10
-  echo "--- NVRAM ---"
-  nvram -x -p 2>&1 | head -n 45
-  echo "--- AKD / AppStore / Gatekeeper log snippets ---"
-  log show --last 6m --style compact --predicate 'process == "akd" OR process == "App Store" OR process == "storeaccountd" OR process == "commerce" OR process == "syspolicyd"' 2>/dev/null | grep -i -E "error|fail|provision|anisette|-43|-45|gatekeeper|assess|enabled|disabled" | tail -n 60
-  echo "OBS_DIAG_END"
-} > /dev/console 2>&1
 if [ -s /tmp/obs.jpg ]; then
   echo "SCR_OBS_BEGIN" > /dev/console
   base64 -i /tmp/obs.jpg > /dev/console 2>/dev/null || base64 < /tmp/obs.jpg > /dev/console
   echo "SCR_OBS_END" > /dev/console
 fi
+{
+  echo "OBS_DIAG_BEGIN"
+  date
+  sw_vers
+  echo "uptime: $(uptime)"
+  /usr/bin/csrutil status 2>&1
+  /usr/sbin/spctl --status 2>&1
+  echo "--- Dock uid 501 persistent-apps ---"
+  launchctl asuser 501 /usr/bin/defaults read com.apple.dock persistent-apps 2>&1 | grep -E "file-label|_CFURLString" | head -n 40
+  echo "--- WindowManager prefs ---"
+  launchctl asuser 501 /usr/bin/defaults read com.apple.WindowManager GloballyEnabled 2>&1
+  echo "--- Gatekeeper MDM plist ---"
+  plutil -p "/Library/Managed Preferences/com.apple.systempolicy.control.plist" 2>&1
+  echo "--- GPU AGXAccelerator / MetalPluginName ---"
+  ioreg -r -c IOAccelerator -w 0 2>&1 | grep -E '"IOClass"|"MetalPluginName"|"IOProviderClass"|"model"|"PerformanceStatistics"' | head -n 12
+  ioreg -l -w 0 2>/dev/null | grep -E 'MetalPluginName|AGXAccelerator' | head -n 8
+  echo "--- AppleARMBacklight dfps ---"
+  ioreg -n AppleARMBacklight -r -w 0 2>&1 | grep -E 'dpu-dfps|brightness' | head -n 8
+  echo "--- AppleSmartBattery Perf/GPU/CPU ---"
+  ioreg -n AppleSmartBattery -r -w 0 2>&1 | grep -E '"GpuMHz"|"PerfMode"|"ThermalUnlock"|"CpuMMHz"|"CpuPMHz"|"GpuBw"' | head -n 15
+  echo "--- TOP PROCS ---"
+  ps -Ao pid,uid,state,pcpu,rss,comm -r | head -n 25
+  echo "--- KEY PROCS STATES ---"
+  ps -Ao pid,uid,state,pcpu,rss,comm | grep -E "lsd|iconservices|akd|adid|secd|securityd|coreaudiod|WindowServer|loginwindow|Dock|Finder|syspolicyd|appstoreagent|storeaccountd|fairplayd|commerce" | grep -v grep
+  echo "--- AKS / ACM / SEP registry ---"
+  ioreg -r -c AppleKeyStore -w 0 2>&1 | head -n 12
+  ioreg -r -c AppleCredentialManager -w 0 2>&1 | head -n 8
+  echo "--- AKD / adid / AppStore / Gatekeeper log snippets ---"
+  log show --last 4m --style compact --predicate 'process == "akd" OR process == "adid" OR process == "App Store" OR process == "storeaccountd" OR process == "appstoreagent" OR process == "commerce" OR process == "syspolicyd"' 2>/dev/null | grep -i -E "error|fail|provision|anisette|adi|-43|-45|gatekeeper|assess|enabled|disabled|keystore|keychain" | tail -n 55
+  echo "OBS_DIAG_END"
+} > /dev/console 2>&1
 exit 0
 '''
 

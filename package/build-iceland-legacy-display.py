@@ -502,7 +502,8 @@ extern "C" volatile uint32_t native_ufs_dpu_state = 0;
                  '-Wno-missing-field-initializers', '-Wno-sign-compare', '-Wno-ignored-qualifiers',
                  '-Wno-non-virtual-dtor', '-Wno-frame-larger-than', '-Wno-c++11-narrowing',
                  '-Wno-deprecated-declarations', '-Wno-switch', '-Wno-implicit-fallthrough',
-                 '-Wno-return-type-c-linkage', '-Wno-address-of-packed-member', '-Wno-cast-qual')
+                 '-Wno-return-type-c-linkage', '-Wno-address-of-packed-member', '-Wno-cast-qual',
+                 '-Wno-error')
     compile_cpp(ks_src, out / 'KeyStoreStandIn.o', _ks_extra)
     make_late(objcopy, out / 'KeyStoreStandIn.o', out / 'KeyStoreStandIn.late.o', 'KeyStoreStandIn.cpp')
     ks_late = out / 'KeyStoreStandIn.late.o'
