@@ -84,6 +84,7 @@ jobs:
         if [ -d "$(brew --prefix rustup)/bin" ]; then
           echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
         fi
+        echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
     - name: Report toolchain
       run: |
         sw_vers
@@ -312,7 +313,7 @@ jobs:
         rustup default stable
         # build-native-metal-plugin.py auto-selects 1.98.0 if present in `rustup toolchain list`.
         # Ensure EVERY installed toolchain carries rust-src so both check_env and -Z build-std succeed.
-        for tc in $(rustup toolchain list --short); do
+        for tc in $(rustup toolchain list 2>/dev/null | awk '{print $1}'); do
           rustup component add rust-src --toolchain "$tc" || true
         done
         rustup toolchain list
@@ -330,6 +331,30 @@ jobs:
         # Explicit step sequence: on the pinned core 484b8a6, `release` calls cmd_bootimg without --dtb.
         # board.toml [bootimg] dtb also points at <work>/device-tree/hardware.dtb so plain bootimg finds it.
         ./unixnu defconfig iceland_macos_defconfig -D "$BOARD_DIR" --target DEBUG
+        # Stage header-only Adreno740 wire-ABI dir (NativeAdrenoABI.h) as a REAL directory under tree/drivers.
+        # Not added to [components] include, so Adreno740 kernel driver is never linked into our A840 kernel.
+        # tree.assemble() _clear_links() removes only symlinks, leaving this real directory untouched.
+        AD740_SRC="$WORKSPACE_ROOT/checkouts/Adreno740"
+        if [ ! -d "$AD740_SRC/.git" ]; then
+          git clone --no-tags https://github.com/UniXNU/Adreno740.git "$AD740_SRC"
+        fi
+        git -C "$AD740_SRC" fetch --depth=1 origin 0bd6c5e4528833401bd635224862c3f111587866 || true
+        git -C "$AD740_SRC" checkout --detach 0bd6c5e4528833401bd635224862c3f111587866
+        python3 - <<'PY_AD740'
+        import os, shutil, sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(os.environ['CORE_DIR']) / 'scripts'))
+        from unixnu.cli import parser
+        from unixnu.config import Context
+        ctx = Context(parser().parse_args(['status', '-D', os.environ['BOARD_DIR'], '--json']))
+        src = Path(os.environ['WORKSPACE_ROOT']) / 'checkouts' / 'Adreno740'
+        dst = Path(ctx.tree) / 'drivers' / 'Adreno740'
+        if dst.is_symlink() or dst.exists():
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns('.git'))
+        assert (dst / 'NativeAdrenoABI.h').is_file(), dst
+        print('Header-only Adreno740 ABI dir staged at:', dst, flush=True)
+        PY_AD740
         ./unixnu ipsw fetch -D "$BOARD_DIR" --target DEBUG
         ./unixnu build kernel package firmware payload -D "$BOARD_DIR" --uefi "$UEFI_DIR" \
           --data-ramdisk "$SEED_PATH" --unique-chip-id "$UNIXNU_UNIQUE_CHIP_ID" --target DEBUG
