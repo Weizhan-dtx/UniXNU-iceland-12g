@@ -45,7 +45,7 @@ jobs:
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.padinstaller "$OUTD/PadInstaller.app"
           codesign --verify --strict "$OUTD/PadInstaller.app"
           (cd "$OUTD" && ditto -c -k --sequesterRsrc --keepParent PadInstaller.app PadInstaller.app.zip)
-          clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc tools-src/dockshot.m -framework Cocoa -framework CoreGraphics -framework ImageIO -framework ApplicationServices -o "$OUTD/dockshot"
+          clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc tools-src/dockshot.m -framework Cocoa -framework CoreGraphics -framework ImageIO -framework ApplicationServices -lz -o "$OUTD/dockshot"
           chmod 755 "$OUTD/dockshot"
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.dockshot "$OUTD/dockshot"
           codesign --verify --strict "$OUTD/dockshot"

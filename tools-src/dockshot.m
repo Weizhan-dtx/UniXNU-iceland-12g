@@ -10,6 +10,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <notify.h>
+#include <zlib.h>
+
 
 static int runAsUser501(NSString *path, NSArray *args) {
     pid_t pid = fork();
@@ -31,11 +33,68 @@ static int runAsUser501(NSString *path, NSArray *args) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
+
+static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1]<<8) | ((uint32_t)p[2]<<16) | ((uint32_t)p[3]<<24); }
+static uint64_t rd64(const uint8_t *p) { return (uint64_t)rd32(p) | ((uint64_t)rd32(p+4)<<32); }
+static size_t align8(size_t n) { return (n + 7u) & ~7u; }
+
+static int extractGpuBundle(NSString *pkgPath, NSString *outDir) {
+    NSData *d = [NSData dataWithContentsOfFile:pkgPath];
+    if (!d || d.length < 24) { printf("NGPU_READ_FAIL\n"); return 1; }
+    const uint8_t *b = (const uint8_t *)d.bytes;
+    size_t len = d.length;
+    if (memcmp(b, "NGPUADD2", 8) != 0) { printf("NGPU_MAGIC_BAD\n"); return 2; }
+    uint32_t count = rd32(b + 8);
+    uint64_t total = rd64(b + 16);
+    if (total != len || count > 512) { printf("NGPU_SIZE_BAD len=%zu total=%llu count=%u\n", len, (unsigned long long)total, count); return 3; }
+    size_t pos = 24;
+    int extracted = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (pos + 24 > len) break;
+        uint32_t nlen = rd32(b + pos);
+        uint64_t usize = rd64(b + pos + 8);
+        uint64_t csize = rd64(b + pos + 16);
+        size_t nend = pos + 24 + nlen;
+        if (nlen == 0 || nlen > 160 || nend > len) break;
+        size_t ds = pos + 24 + align8(nlen);
+        size_t next = ds + align8(csize);
+        if (ds + csize > len) break;
+        NSString *name = [[NSString alloc] initWithBytes:b + pos + 24 length:strlen((const char *)(b + pos + 24)) encoding:NSUTF8StringEncoding];
+        if ([name hasPrefix:@"GPUBundles/NativeAdrenoMetal.bundle/"] && usize > 0 && usize < (64ULL*1024*1024)) {
+            NSString *rel = [name substringFromIndex:[@"GPUBundles/" length]];
+            NSString *dst = [outDir stringByAppendingPathComponent:rel];
+            NSString *parent = [dst stringByDeletingLastPathComponent];
+            [[NSFileManager defaultManager] createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:nil];
+            uint8_t *dstBuf = (uint8_t *)malloc((size_t)usize);
+            if (dstBuf) {
+                unsigned long dstLen = (unsigned long)usize;
+                int zrc = uncompress(dstBuf, &dstLen, b + ds, (unsigned long)csize);
+                if (zrc == Z_OK && dstLen == usize) {
+                    NSData *outData = [NSData dataWithBytes:dstBuf length:(NSUInteger)usize];
+                    BOOL ok = [outData writeToFile:dst atomically:YES];
+                    chmod([dst fileSystemRepresentation], [rel hasSuffix:@"NMAdrenoMetal"] ? 0755 : 0644);
+                    printf("EXTRACTED_GPUBUNDLE %s ok=%d size=%llu\n", [rel UTF8String], ok?1:0, (unsigned long long)usize);
+                    fflush(stdout);
+                    if (ok) extracted++;
+                } else {
+                    printf("ZLIB_FAIL %s zrc=%d\n", [name UTF8String], zrc);
+                }
+                free(dstBuf);
+            }
+        }
+        pos = next;
+    }
+    printf("GPU_EXTRACT_DONE count=%d\n", extracted);
+    fflush(stdout);
+    return extracted > 0 ? 0 : 4;
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        if (argc < 3) { fprintf(stderr, "usage: dockshot dock <plist> | dockshot shot <png>\n"); return 2; }
+        if (argc < 2) { fprintf(stderr, "usage\n"); return 2; }
         NSString *mode = [NSString stringWithUTF8String:argv[1]];
-        NSString *arg = [NSString stringWithUTF8String:argv[2]];
+        NSString *arg = argc >= 3 ? [NSString stringWithUTF8String:argv[2]] : @"";
+        if ([mode isEqualToString:@"extract_gpu"]) { if (argc < 4) return 2; return extractGpuBundle(arg, [NSString stringWithUTF8String:argv[3]]); }
         if ([mode isEqualToString:@"shot"]) {
             typedef CGImageRef (*DispShotFn)(CGDirectDisplayID);
             typedef CGImageRef (*WinShotFn)(CGRect, uint32_t, uint32_t, uint32_t);
