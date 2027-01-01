@@ -118,6 +118,10 @@ jobs:
         echo "OPD2513 core patches applied on core $CORE_REF"
         git clone --no-tags https://github.com/UniXNU/UniXNU-sheng.git "$SHENG_DIR"
         git -C "$SHENG_DIR" checkout --detach "$SHENG_REF"
+        # Official iceland SoC feed (feeds.toml local = "../UniXNU-sm8850-common" @ 8ac73ef, mirrored by zhangxucheng018)
+        git clone --no-tags https://github.com/zhangxucheng018/UniXNU-sm8850-common.git "$WORKSPACE_ROOT/checkouts/UniXNU-sm8850-common"
+        git -C "$WORKSPACE_ROOT/checkouts/UniXNU-sm8850-common" checkout --detach 8ac73efcac953fcdf3d67fbc6151dacf2d8a8fc4
+        echo "SM8850 SoC common checkout pinned at 8ac73efcac953fcdf3d67fbc6151dacf2d8a8fc4"
         git -C "$SHENG_DIR" submodule update --init --recursive -- \
           drivers/Ath12kWifi drivers/ShengHidInput drivers/QcaBluetooth drivers/QcomDwc3 drivers/QcomIris
         # QcomIris gitignores deps/ rather than storing it as a gitlink; run its official SHA-256-pinned fetch tool.
