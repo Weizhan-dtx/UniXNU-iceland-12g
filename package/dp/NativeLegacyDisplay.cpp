@@ -2093,22 +2093,15 @@ public:
         removeProperty("IOMFBRGBMultiPlaneSupportKey");
     }
     void publishMultiLayers(uint32_t maxLayers) {
-        OSDictionary *layers=OSDictionary::withCapacity(1);
+        OSDictionary *layers=OSDictionary::withCapacity(2);
         OSNumber *count=OSNumber::withNumber(uint64_t(maxLayers),32);
         unsigned curPlane=1;PE_parse_boot_argn("dpu-cursor-plane",&curPlane,sizeof(curPlane));
-        // Align upstream GopFramebuffer c24022f0 / NativeLegacyDisplay multi-layer contract:
-        // NO FullFrameRequired (otherwise CA flattens everything to Layer 0 AND submits extra layers -> double window frames),
-        // CursorPlane=1, and advertise compression support only when DPU UBWC workspace is enabled and healthy.
         bool ok=layers && count && layers->setObject("MaxNumLayers",count) &&
+                layers->setObject("FullFrameRequired",kOSBooleanTrue) &&
+                setProperty("IOMFBRGBMultiPlaneSupportKey",kOSBooleanTrue) &&
                 setProperty("IOMFBDisableFlip",kOSBooleanTrue) &&
-                (curPlane!=0u?setProperty("CursorPlane",uint64_t(1),32):(removeProperty("CursorPlane"),true)) &&
+                (curPlane==1u?setProperty("CursorPlane",uint64_t(maxLayers-1u),32):(removeProperty("CursorPlane"),true)) &&
                 setProperty("IOMFBNumLayers",layers);
-        if(ok && &iceland_dpu_ubwc_ws_on && iceland_dpu_ubwc_ws_on()) {
-            constexpr uint64_t kMaxComp=64ULL<<20;
-            (void)setProperty("IOMFBMaxCompressedSizeInBytes",kMaxComp,64);
-            (void)setProperty("IOMFBCompressionSupport",1ULL,32);
-            (void)setProperty("IOMFBAsyncRGBCompressionSupport",0ULL,32);
-        }
         OSSafeReleaseNULL(count);OSSafeReleaseNULL(layers);
         if(!ok){ovMultiLayer=false;ovState.maxLayers=1u;publishOneLayer();}
     }
