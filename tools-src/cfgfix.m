@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <errno.h>
 #include <sqlite3.h>
+#include <notify.h>
 #include <string.h>
 
 static NSData *hexData(NSString *hex) {
@@ -91,6 +92,7 @@ static void mergeWritePlist(NSString *path, NSDictionary *kv, mode_t mode, uid_t
 static void writeCleanDock(void) {
     NSArray *cands = @[
         @[@"Safari", @[ @"/Applications/Safari.app", @"/System/Applications/Safari.app", @"/System/Cryptexes/App/System/Applications/Safari.app" ]],
+        @[@"软件中心", @[ @"/Applications/PadInstaller.app" ]],
         @[@"信息", @[ @"/System/Applications/Messages.app", @"/Applications/Messages.app" ]],
         @[@"邮件", @[ @"/System/Applications/Mail.app", @"/Applications/Mail.app" ]],
         @[@"日历", @[ @"/System/Applications/Calendar.app", @"/Applications/Calendar.app" ]],
@@ -262,9 +264,10 @@ static void writeExtraPlists(void) {
     mergeWritePlist(@"/Library/Preferences/.GlobalPreferences.plist", gd, 0644, 0, 0);
     mergeWritePlist(@"/var/root/Library/Preferences/.GlobalPreferences.plist", gd, 0644, 0, 0);
 
-    NSDictionary *ua = @{ @"reduceTransparency": @YES };
+    NSDictionary *ua = @{ @"reduceTransparency": @NO };
     writeInPlace(@"/Users/unixnu/Library/Preferences/com.apple.universalaccess.plist", plistBin(ua), 0600, 501, 20);
     mergeWritePlist(@"/Library/Preferences/com.apple.universalaccess.plist", ua, 0644, 0, 0);
+    mergeWritePlist(@"/var/root/Library/Preferences/com.apple.universalaccess.plist", ua, 0644, 0, 0);
 
     NSDictionary *wm = @{ @"GloballyEnabled": @NO, @"StandardHideWidgets": @NO, @"StageManagerHideWidgets": @NO };
     writeInPlace(@"/Users/unixnu/Library/Preferences/com.apple.WindowManager.plist", plistBin(wm), 0600, 501, 20);
@@ -284,6 +287,8 @@ static void writeExtraPlists(void) {
 
     writeCleanDock();
     writeWeatherNanjing();
+    notify_post("com.apple.timezone.changed");
+    notify_post("com.apple.defaults.changed");
     writeHIToolbox();
     writeTccGrants();
 }

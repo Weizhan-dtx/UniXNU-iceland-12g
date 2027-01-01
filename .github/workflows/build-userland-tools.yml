@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           OUTD="$RUNNER_TEMP/utools"
-          mkdir -p "$OUTD/PadMonitor.app/Contents/MacOS" "$OUTD/PadMonitor.app/Contents/Resources" "$OUTD/PadKeyboard.app/Contents/MacOS" "$OUTD/PadKeyboard.app/Contents/Resources"
+          mkdir -p "$OUTD/PadMonitor.app/Contents/MacOS" "$OUTD/PadMonitor.app/Contents/Resources" "$OUTD/PadKeyboard.app/Contents/MacOS" "$OUTD/PadKeyboard.app/Contents/Resources" "$OUTD/PadInstaller.app/Contents/MacOS" "$OUTD/PadInstaller.app/Contents/Resources"
           cp quick-tools/PadMonitor/Info.plist "$OUTD/PadMonitor.app/Contents/Info.plist"
           clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             quick-tools/PadMonitor/main.m             -framework Cocoa -framework IOKit -framework CoreGraphics -framework CoreAudio -framework QuartzCore             -o "$OUTD/PadMonitor.app/Contents/MacOS/PadMonitor"
           chmod 755 "$OUTD/PadMonitor.app/Contents/MacOS/PadMonitor"
@@ -39,6 +39,12 @@ jobs:
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.padkeyboard --entitlements tools-src/kb_ent.plist "$OUTD/PadKeyboard.app"
           codesign --verify --strict "$OUTD/PadKeyboard.app"
           (cd "$OUTD" && ditto -c -k --sequesterRsrc --keepParent PadKeyboard.app PadKeyboard.app.zip)
+          cp tools-src/PadInstaller_Info.plist "$OUTD/PadInstaller.app/Contents/Info.plist"
+          clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc tools-src/PadInstaller.m -framework Cocoa -o "$OUTD/PadInstaller.app/Contents/MacOS/PadInstaller"
+          chmod 755 "$OUTD/PadInstaller.app/Contents/MacOS/PadInstaller"
+          codesign --force --sign - --pagesize 4096 --identifier com.unixnu.padinstaller "$OUTD/PadInstaller.app"
+          codesign --verify --strict "$OUTD/PadInstaller.app"
+          (cd "$OUTD" && ditto -c -k --sequesterRsrc --keepParent PadInstaller.app PadInstaller.app.zip)
           clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/btctl.m -framework Foundation -framework CoreBluetooth -framework IOBluetooth -framework IOKit             -o "$OUTD/btctl"
           chmod 755 "$OUTD/btctl"
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.btctl --entitlements tools-src/bt_ent.plist "$OUTD/btctl"
@@ -73,6 +79,7 @@ jobs:
               raise SystemExit('no CodeDirectory')
           (outd / 'PadMonitor.cdhash').write_text(cdhash20(outd / 'PadMonitor.app/Contents/MacOS/PadMonitor') + '\n')
           (outd / 'PadKeyboard.cdhash').write_text(cdhash20(outd / 'PadKeyboard.app/Contents/MacOS/PadKeyboard') + '\n')
+          (outd / 'PadInstaller.cdhash').write_text(cdhash20(outd / 'PadInstaller.app/Contents/MacOS/PadInstaller') + '\n')
           (outd / 'btctl.cdhash').write_text(cdhash20(outd / 'btctl') + '\n')
           (outd / 'odpw.cdhash').write_text(cdhash20(outd / 'odpw') + '\n')
           (outd / 'cfgfix.cdhash').write_text(cdhash20(outd / 'cfgfix') + '\n')
@@ -80,6 +87,7 @@ jobs:
           print('ODPW20=' + (outd / 'odpw.cdhash').read_text().strip())
           print('PM20=' + (outd / 'PadMonitor.cdhash').read_text().strip())
           print('KB20=' + (outd / 'PadKeyboard.cdhash').read_text().strip())
+          print('PK20=' + (outd / 'PadInstaller.cdhash').read_text().strip())
           print('BT20=' + (outd / 'btctl.cdhash').read_text().strip())
           PY
       - name: Build official unixnu-wpa_supplicant (sheng backend, macOS)

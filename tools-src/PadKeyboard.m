@@ -1,17 +1,16 @@
-// PadKeyboard: touch-first on-screen virtual keyboard for OPD2513 macOS 27.
-// - Non-activating NSPanel (canBecomeKeyWindow=NO): never steals keyboard focus from target field.
-// - Real ANSI virtual keycodes + modifier flags via CGEventPost (works in password fields & Pinyin IME).
-// - One-shot sticky Shift/Ctrl/Opt/Cmd latches (highlighted, auto-clear after next key).
-// - 中/EN button switches macOS input source (Pinyin ITABC <-> ABC) via Carbon TIS API.
-// - Shortcut row (paste/copy/cut/select-all/undo/close/quit/input switch) for touch-only workflows.
-// - Solid color layers + hasShadow=NO + custom views only (no blur fog, no focus rings, no shadow halos).
+// PadKeyboard: Liquid Glass touch virtual keyboard for OPD2513 macOS 27.
+// - Bottom-centered, full-width proportional Mac layout, draggable header.
+// - Non-activating NSPanel: never steals keyboard focus from target field (works in password fields).
+// - Real ANSI virtual keycodes + modifier flags via CGEventPost.
+// - Liquid Glass material (NSVisualEffectView) + clean rounded translucent keycaps, no red block buttons.
 #import <Cocoa/Cocoa.h>
 #import <Carbon/Carbon.h>
 #import <ApplicationServices/ApplicationServices.h>
 
-static const CGFloat kKbW = 1120.0;
-static const CGFloat kKbH = 352.0;
-static const CGFloat kMargin = 12.0;
+static const CGFloat kKbW = 1520.0;
+static const int kKbHDummy = 0;
+static CGFloat kKbH = 352.0;
+static const CGFloat kMargin = 13.0;
 
 @interface KbPanel : NSPanel
 @end
@@ -35,6 +34,7 @@ static const CGFloat kMargin = 12.0;
 @property (nonatomic, assign) BOOL toggleOn;
 @property (nonatomic, copy) void (^onTap)(void);
 @property (nonatomic, assign) BOOL pressed;
+@property (nonatomic, assign) CGFloat fontSize;
 @end
 
 @implementation KbKeyView
@@ -42,10 +42,11 @@ static const CGFloat kMargin = 12.0;
     self = [super initWithFrame:frame];
     if (self) {
         self.wantsLayer = YES;
-        _baseColor = [NSColor colorWithSRGBRed:0.23 green:0.24 blue:0.29 alpha:1.0];
-        _textColor = [NSColor whiteColor];
+        _baseColor = [NSColor colorWithWhite:1.0 alpha:0.22];
+        _textColor = [NSColor colorWithWhite:1.0 alpha:0.96];
         _title = @"";
-        self.layer.cornerRadius = 8.0;
+        _fontSize = 17.0;
+        self.layer.cornerRadius = 8.5;
         self.layer.masksToBounds = YES;
     }
     return self;
@@ -68,18 +69,23 @@ static const CGFloat kMargin = 12.0;
 }
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
-    NSColor *bg = self.baseColor ?: [NSColor darkGrayColor];
-    if (self.toggleOn) bg = [NSColor colorWithSRGBRed:0.05 green:0.45 blue:0.95 alpha:1.0];
-    if (self.pressed) bg = [NSColor colorWithSRGBRed:0.14 green:0.56 blue:1.0 alpha:1.0];
+    NSColor *bg = self.baseColor ?: [NSColor colorWithWhite:1.0 alpha:0.22];
+    if (self.toggleOn) {
+        bg = [NSColor colorWithRed:0.22 green:0.54 blue:0.98 alpha:0.92];
+    } else if (self.pressed) {
+        // Brighten translucent keycap on press for crisp tactile feedback
+        CGFloat r = 1, g = 1, b = 1, a = 0.45;
+        [bg getRed:&r green:&g blue:&b alpha:&a];
+        bg = [NSColor colorWithRed:r green:g blue:b alpha:MIN(1.0, a + 0.24)];
+    }
     [bg setFill];
-    NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:8 yRadius:8];
+    NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8.5 yRadius:8.5];
     [bp fill];
-    [[[NSColor whiteColor] colorWithAlphaComponent:0.13] setStroke];
-    bp.lineWidth = 1.0;
-    [bp stroke];
 
+    CGFloat fs = self.fontSize;
+    if (fs <= 0) fs = (self.title.length > 4 ? 12.0 : 17.0);
     NSDictionary *attr = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:(self.title.length > 4 ? 12.5 : 16.0) weight:NSFontWeightMedium],
+        NSFontAttributeName: [NSFont systemFontOfSize:fs weight:NSFontWeightMedium],
         NSForegroundColorAttributeName: self.textColor ?: [NSColor whiteColor]
     };
     NSSize sz = [self.title sizeWithAttributes:attr];
@@ -89,8 +95,9 @@ static const CGFloat kMargin = 12.0;
     (void)e;
     self.pressed = YES;
     if (self.onTap) self.onTap();
+    [self setNeedsDisplay:YES];
 }
-- (void)mouseUp:(NSEvent *)e { (void)e; self.pressed = NO; }
+- (void)mouseUp:(NSEvent *)e { (void)e; self.pressed = NO; [self setNeedsDisplay:YES]; }
 @end
 
 @interface KbController : NSObject <NSApplicationDelegate>
@@ -98,8 +105,7 @@ static const CGFloat kMargin = 12.0;
 @property (strong) NSStatusItem *statusItem;
 @property (strong) NSView *keysContainer;
 @property (strong) KbKeyView *langKeyView;
-@property (strong) KbKeyView *shiftBtn1;
-@property (strong) KbKeyView *shiftBtn2;
+@property (strong) KbKeyView *topLangView;
 @property (strong) NSTimer *focusTimer;
 @property (assign) CGEventSourceRef eventSource;
 @property (assign) BOOL shiftLatch;
@@ -109,6 +115,7 @@ static const CGFloat kMargin = 12.0;
 @property (assign) BOOL cmdLatch;
 @property (assign) NSInteger page; // 0 = ABC, 1 = 123, 2 = #+=
 @property (assign) NSTimeInterval manualHideUntil;
+@property (assign) BOOL userMoved;
 @end
 
 @implementation KbController
@@ -155,7 +162,6 @@ static const CGFloat kMargin = 12.0;
     return NO;
 }
 
-// Pass base character (lowercase letter or unshifted symbol on ABC page, or literal symbol on symbol pages).
 - (void)typeChar:(unichar)c {
     unichar lc = c;
     if (c >= 'A' && c <= 'Z') lc = (unichar)(c - 'A' + 'a');
@@ -245,26 +251,54 @@ static const CGFloat kMargin = 12.0;
 }
 
 - (void)refreshLangLabel {
-    if (!self.langKeyView) return;
     BOOL py = [self isPinyinActive];
-    self.langKeyView.title = py ? @"输入法：拼音（点击切英文）" : @"输入法：ABC（点击切拼音）";
+    if (self.langKeyView) self.langKeyView.title = py ? @"中" : @"ABC";
+    if (self.topLangView) {
+        self.topLangView.title = py ? @"拼音 · 中" : @"英文 · ABC";
+        self.topLangView.toggleOn = py;
+    }
 }
 
-- (KbKeyView *)makeBtnIn:(NSView *)parent rect:(NSRect)r title:(NSString *)title color:(NSColor *)col action:(void (^)(void))act {
-    KbKeyView *v = [[KbKeyView alloc] initWithFrame:r];
+// Unified calm color palette on liquid glass
+- (NSColor *)normalKeyColor { return [NSColor colorWithWhite:1.0 alpha:0.23]; }
+- (NSColor *)modKeyColor    { return [NSColor colorWithWhite:1.0 alpha:0.13]; }
+- (NSColor *)pillColor      { return [NSColor colorWithWhite:1.0 alpha:0.15]; }
+
+- (KbKeyView *)makeKey:(NSString *)title fontSize:(CGFloat)fs baseColor:(NSColor *)c toggle:(BOOL)tg action:(void (^)(void))act {
+    KbKeyView *v = [[KbKeyView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
     v.title = title;
-    if (col) v.baseColor = col;
+    v.fontSize = fs;
+    v.baseColor = c ?: [self normalKeyColor];
+    v.toggleOn = tg;
     v.onTap = act;
-    [parent addSubview:v];
     return v;
 }
 
-- (NSString *)displayForBase:(NSString *)baseShiftStr raw:(NSString *)rawStr shift:(BOOL)sh caps:(BOOL)caps page0:(BOOL)isP0 {
-    if (!isP0) return rawStr;
-    if (rawStr.length != 1) return rawStr;
-    unichar c = [rawStr characterAtIndex:0];
-    if (c >= 'a' && c <= 'z') return (sh ^ caps) ? [rawStr uppercaseString] : [rawStr lowercaseString];
-    if (!sh) return rawStr;
+// Lay out a row of KbKeyView with u-weights cleanly across the panel
+- (void)layoutRowAtY:(CGFloat)y items:(NSArray *)kvList weights:(NSArray *)weights rowH:(CGFloat)rowH gap:(CGFloat)gap {
+    CGFloat innerW = kKbW - kMargin * 2.0;
+    CGFloat totalU = 0;
+    for (NSNumber *w in weights) totalU += [w doubleValue];
+    CGFloat avail = innerW - gap * (CGFloat)(kvList.count - 1);
+    CGFloat unit = avail / totalU;
+    CGFloat x = kMargin;
+    for (NSUInteger i = 0; i < kvList.count; ++i) {
+        KbKeyView *kv = kvList[i];
+        CGFloat w = [weights[i] doubleValue] * unit;
+        kv.frame = NSMakeRect(x, y, w, rowH);
+        [self.keysContainer addSubview:kv];
+        x += w + gap;
+    }
+}
+
+- (NSString *)labelForChar:(NSString *)raw {
+    if (self.page != 0 || raw.length != 1) return raw;
+    unichar c = [raw characterAtIndex:0];
+    BOOL sh = self.shiftLatch, caps = self.capsOn;
+    if (c >= 'a' && c <= 'z') {
+        return (sh ^ caps) ? [raw uppercaseString] : [raw lowercaseString];
+    }
+    if (!sh) return raw;
     switch (c) {
         case '1': return @"!"; case '2': return @"@"; case '3': return @"#"; case '4': return @"$";
         case '5': return @"%"; case '6': return @"^"; case '7': return @"&"; case '8': return @"*";
@@ -273,195 +307,105 @@ static const CGFloat kMargin = 12.0;
         case ';': return @":"; case '\'': return @"\""; case ',': return @"<"; case '.': return @">";
         case '/': return @"?";
     }
-    (void)baseShiftStr;
-    return rawStr;
+    return raw;
+}
+
+- (KbKeyView *)charKey:(NSString *)raw {
+    NSString *lbl = [self labelForChar:raw];
+    unichar ch = [raw characterAtIndex:0];
+    return [self makeKey:lbl fontSize:18.0 baseColor:[self normalKeyColor] toggle:NO action:^{ [self typeChar:ch]; }];
 }
 
 - (void)rebuildKeys {
     if (!self.keysContainer) return;
     for (NSView *v in [self.keysContainer.subviews copy]) [v removeFromSuperview];
 
-    NSColor *modColor = [NSColor colorWithSRGBRed:0.19 green:0.21 blue:0.26 alpha:1.0];
-    NSColor *accentMod = [NSColor colorWithSRGBRed:0.10 green:0.35 blue:0.65 alpha:1.0];
-
     CGFloat innerW = kKbW - kMargin * 2.0;
-    CGFloat rowH = 45.0, gap = 7.0;
-    CGFloat baseY = 41.0;
-    CGFloat yTop = baseY + 4.0 * (rowH + gap);
-    BOOL isP0 = (self.page == 0);
+    (void)innerW;
+    CGFloat rowH = 49.0, gap = 8.0;
+    // 5 rows inside keysContainer (height = kKbH - 50 = 302, origin y = 8):
+    // top row y = 244, then 187, 130, 73, 16
+    CGFloat baseY = 16.0;
+    CGFloat y0 = baseY + 4.0 * (rowH + gap);
 
     NSArray *r0, *r1, *r2, *r3;
-    if (isP0) {
+    if (self.page == 0) {
         r0 = @[@"`",@"1",@"2",@"3",@"4",@"5",@"6",@"7",@"8",@"9",@"0",@"-",@"="];
-        r1 = @[@"q",@"w",@"e",@"r",@"t",@"y",@"u",@"i",@"o",@"p",@"[",@"]"];
+        r1 = @[@"q",@"w",@"e",@"r",@"t",@"y",@"u",@"i",@"o",@"p",@"[",@"]",@"\\"];
         r2 = @[@"a",@"s",@"d",@"f",@"g",@"h",@"j",@"k",@"l",@";",@"'"];
         r3 = @[@"z",@"x",@"c",@"v",@"b",@"n",@"m",@",",@".",@"/"];
     } else if (self.page == 1) {
         r0 = @[@"1",@"2",@"3",@"4",@"5",@"6",@"7",@"8",@"9",@"0",@"-",@"="];
-        r1 = @[@"@",@"#",@"$",@"%",@"^",@"&",@"*",@"(",@")",@"-",@"_"];
-        r2 = @[@"!",@"~",@"`",@"'",@"\"",@";",@":",@"\\",@"|",@"?"];
-        r3 = @[@"[",@"]",@"{",@"}",@"<",@">",@"/",@".",@",",@"+"];
+        r1 = @[@"@",@"#",@"$",@"%",@"^",@"&",@"*",@"(",@")"];
+        r2 = @[@"!",@"~",@"`",@"'",@"\"",@";",@":",@"\\",@"|"];
+        r3 = @[@"[",@"]",@"{",@"}",@"<",@">",@"?",@"/"];
     } else {
         r0 = @[@"1",@"2",@"3",@"4",@"5",@"6",@"7",@"8",@"9",@"0",@"(",@")"];
         r1 = @[@"!",@"@",@"#",@"$",@"%",@"^",@"&",@"*",@"-",@"_"];
-        r2 = @[@"+",@"=",@"~",@"`",@"\\",@"|",@"{",@"}",@"[",@"]"];
-        r3 = @[@"<",@">",@"?",@":",@";",@"'",@"\"",@",",@".",@"/"];
+        r2 = @[@"+",@"=",@"~",@"\\",@"|",@"{",@"}",@"[",@"]"];
+        r3 = @[@"<",@">",@"?",@":",@";",@"'",@"\""];
     }
 
-    // Row 0
-    {
-        CGFloat y = yTop;
-        CGFloat backspaceW = 88.0;
-        CGFloat avail = innerW - backspaceW - gap;
-        CGFloat kw = (avail - gap * (r0.count - 1)) / r0.count;
-        CGFloat x = kMargin;
-        for (NSString *s in r0) {
-            NSString *lbl = [self displayForBase:@"" raw:s shift:self.shiftLatch caps:self.capsOn page0:isP0];
-            NSString *tap = s;
-            [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, kw, rowH) title:lbl color:nil action:^{ [self typeChar:[tap characterAtIndex:0]]; }];
-            x += kw + gap;
-        }
-        [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, backspaceW, rowH) title:@"⌫ 删除" color:modColor action:^{ [self pressSpecial:51]; }];
-    }
+    // Row 0: 13 chars + backspace(1.7u)
+    NSMutableArray *row0 = [NSMutableArray array];
+    NSMutableArray *w0 = [NSMutableArray array];
+    for (NSString *s in r0) { [row0 addObject:[self charKey:s]]; [w0 addObject:@1.0]; }
+    [row0 addObject:[self makeKey:@"⌫" fontSize:19.0 baseColor:[self modKeyColor] toggle:NO action:^{ [self pressSpecial:51]; }]];
+    [w0 addObject:@1.7];
+    [self layoutRowAtY:y0 items:row0 weights:w0 rowH:rowH gap:gap];
 
-    // Row 1 (+ Tab)
-    {
-        CGFloat y = yTop - (rowH + gap);
-        CGFloat tabW = 92.0;
-        CGFloat avail = innerW - tabW - gap;
-        CGFloat kw = (avail - gap * (r1.count - 1)) / r1.count;
-        CGFloat x = kMargin;
-        [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, tabW, rowH) title:@"Tab" color:modColor action:^{ [self pressSpecial:48]; }];
-        x += tabW + gap;
-        for (NSString *s in r1) {
-            NSString *lbl = [self displayForBase:@"" raw:s shift:self.shiftLatch caps:self.capsOn page0:isP0];
-            NSString *tap = s;
-            [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, kw, rowH) title:lbl color:nil action:^{ [self typeChar:[tap characterAtIndex:0]]; }];
-            x += kw + gap;
-        }
-    }
+    // Row 1: Tab(1.5u) + chars + right filler
+    NSMutableArray *row1 = [NSMutableArray array];
+    NSMutableArray *w1 = [NSMutableArray array];
+    [row1 addObject:[self makeKey:@"tab" fontSize:13.5 baseColor:[self modKeyColor] toggle:NO action:^{ [self pressSpecial:48]; }]];
+    [w1 addObject:@1.5];
+    for (NSString *s in r1) { [row1 addObject:[self charKey:s]]; [w1 addObject:@1.0]; }
+    // Fill width to 14.7u with a compact clear-modifiers key (or extra spacing via flexible weight)
+    KbKeyView *clearMod = [self makeKey:@"清锁" fontSize:12.0 baseColor:[self modKeyColor] toggle:NO action:^{
+        self.shiftLatch = NO; self.ctrlLatch = NO; self.optLatch = NO; self.cmdLatch = NO; [self rebuildKeys];
+    }];
+    [row1 addObject:clearMod];
+    [w1 addObject:@1.2];
+    [self layoutRowAtY:y0 - (rowH + gap) items:row1 weights:w1 rowH:rowH gap:gap];
 
-    // Row 2 (+ Caps + Return)
-    {
-        CGFloat y = yTop - 2.0 * (rowH + gap);
-        CGFloat capsW = 100.0, retW = 108.0;
-        CGFloat avail = innerW - capsW - retW - gap * 2.0;
-        CGFloat kw = (avail - gap * (r2.count - 1)) / r2.count;
-        CGFloat x = kMargin;
-        KbKeyView *capBtn = [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, capsW, rowH) title:(self.capsOn ? @"大写锁" : @"Caps") color:(self.capsOn ? accentMod : modColor) action:^{
-            self.capsOn = !self.capsOn; [self rebuildKeys];
-        }];
-        capBtn.toggleOn = self.capsOn;
-        x += capsW + gap;
-        for (NSString *s in r2) {
-            NSString *lbl = [self displayForBase:@"" raw:s shift:self.shiftLatch caps:self.capsOn page0:isP0];
-            NSString *tap = s;
-            [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, kw, rowH) title:lbl color:nil action:^{ [self typeChar:[tap characterAtIndex:0]]; }];
-            x += kw + gap;
-        }
-        [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, retW, rowH) title:@"↩ 回车" color:accentMod action:^{ [self pressSpecial:36]; }];
-    }
+    // Row 2: caps(1.8u) + chars + return(2.0u)
+    NSMutableArray *row2 = [NSMutableArray array];
+    NSMutableArray *w2 = [NSMutableArray array];
+    [row2 addObject:[self makeKey:@"caps lock" fontSize:12.0 baseColor:[self modKeyColor] toggle:self.capsOn action:^{ self.capsOn = !self.capsOn; [self rebuildKeys]; }]];
+    [w2 addObject:@1.8];
+    for (NSString *s in r2) { [row2 addObject:[self charKey:s]]; [w2 addObject:@1.0]; }
+    [row2 addObject:[self makeKey:@"return ↵" fontSize:13.5 baseColor:[self modKeyColor] toggle:NO action:^{ [self pressSpecial:36]; }]];
+    [w2 addObject:@2.0];
+    [self layoutRowAtY:y0 - 2.0 * (rowH + gap) items:row2 weights:w2 rowH:rowH gap:gap];
 
-    // Row 3 (+ Shift + arrows)
-    {
-        CGFloat y = yTop - 3.0 * (rowH + gap);
-        CGFloat shW = 94.0, arrowW = 44.0;
-        CGFloat arrowsTotal = arrowW * 4.0 + gap * 3.0;
-        CGFloat avail = innerW - shW - arrowsTotal - gap * 2.0;
-        CGFloat kw = (avail - gap * (r3.count - 1)) / r3.count;
-        CGFloat x = kMargin;
-        KbKeyView *shBtn = [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, shW, rowH) title:(self.shiftLatch ? @"⇧ 已锁" : @"⇧ Shift") color:(self.shiftLatch ? accentMod : modColor) action:^{
-            self.shiftLatch = !self.shiftLatch; [self rebuildKeys];
-        }];
-        shBtn.toggleOn = self.shiftLatch;
-        x += shW + gap;
-        for (NSString *s in r3) {
-            NSString *lbl = [self displayForBase:@"" raw:s shift:self.shiftLatch caps:self.capsOn page0:isP0];
-            NSString *tap = s;
-            [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, kw, rowH) title:lbl color:nil action:^{ [self typeChar:[tap characterAtIndex:0]]; }];
-            x += kw + gap;
-        }
-        x += gap;
-        [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, arrowW, rowH) title:@"↑" color:modColor action:^{ [self pressSpecial:126]; }]; x += arrowW + gap;
-        [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, arrowW, rowH) title:@"←" color:modColor action:^{ [self pressSpecial:123]; }]; x += arrowW + gap;
-        [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, arrowW, rowH) title:@"↓" color:modColor action:^{ [self pressSpecial:125]; }]; x += arrowW + gap;
-        [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, arrowW, rowH) title:@"→" color:modColor action:^{ [self pressSpecial:124]; }];
-    }
+    // Row 3: shift(2.2u) + chars + right shift(1.4u) + up arrow(1.0u)
+    NSMutableArray *row3 = [NSMutableArray array];
+    NSMutableArray *w3 = [NSMutableArray array];
+    [row3 addObject:[self makeKey:@"⇧" fontSize:18.0 baseColor:[self modKeyColor] toggle:self.shiftLatch action:^{ self.shiftLatch = !self.shiftLatch; [self rebuildKeys]; }]];
+    [w3 addObject:@2.2];
+    for (NSString *s in r3) { [row3 addObject:[self charKey:s]]; [w3 addObject:@1.0]; }
+    [row3 addObject:[self makeKey:@"⇧" fontSize:18.0 baseColor:[self modKeyColor] toggle:self.shiftLatch action:^{ self.shiftLatch = !self.shiftLatch; [self rebuildKeys]; }]];
+    [w3 addObject:@1.4];
+    [row3 addObject:[self makeKey:@"↑" fontSize:17.0 baseColor:[self modKeyColor] toggle:NO action:^{ [self pressSpecial:126]; }]];
+    [w3 addObject:@1.0];
+    [self layoutRowAtY:y0 - 3.0 * (rowH + gap) items:row3 weights:w3 rowH:rowH gap:gap];
 
-    // Row 4 (bottom modifiers + page + space + esc/backspace)
-    {
-        CGFloat y = yTop - 4.0 * (rowH + gap);
-        NSString *pgTitle = (self.page == 0) ? @"123" : (self.page == 1 ? @"#+=" : @"ABC");
-        NSArray *defs = @[
-            @{@"t": pgTitle, @"w": @82.0, @"a": @1},
-            @{@"t": @"中/EN", @"w": @80.0, @"a": @2},
-            @{@"t": (self.ctrlLatch ? @"⌃ 已锁" : @"⌃ Ctrl"), @"w": @76.0, @"a": @3},
-            @{@"t": (self.optLatch ? @"⌥ 已锁" : @"⌥ Opt"), @"w": @76.0, @"a": @4},
-            @{@"t": (self.cmdLatch ? @"⌘ 已锁" : @"⌘ Cmd"), @"w": @82.0, @"a": @5},
-            @{@"t": @"空格 Space", @"w": @0.0, @"a": @6},
-            @{@"t": @"Esc", @"w": @64.0, @"a": @7},
-            @{@"t": @"⌫ 退格", @"w": @84.0, @"a": @8},
-        ];
-        CGFloat fixedW = 0;
-        for (NSDictionary *d in defs) {
-            CGFloat w = [d[@"w"] doubleValue];
-            if (w > 0) fixedW += w;
-        }
-        CGFloat spaceW = innerW - fixedW - gap * (CGFloat)(defs.count - 1);
-        CGFloat x = kMargin;
-        for (NSDictionary *d in defs) {
-            NSString *t = d[@"t"];
-            CGFloat w = [d[@"w"] doubleValue];
-            if (w == 0.0) w = spaceW;
-            NSInteger a = [d[@"a"] integerValue];
-            BOOL isLatch = (a == 3 && self.ctrlLatch) || (a == 4 && self.optLatch) || (a == 5 && self.cmdLatch);
-            NSColor *col = isLatch ? accentMod : ((a == 1 || a == 2) ? accentMod : modColor);
-            KbKeyView *kv = [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, w, rowH) title:t color:col action:^{
-                switch (a) {
-                    case 1: self.page = (self.page + 1) % 3; [self rebuildKeys]; break;
-                    case 2: [self toggleLanguage]; break;
-                    case 3: self.ctrlLatch = !self.ctrlLatch; [self rebuildKeys]; break;
-                    case 4: self.optLatch = !self.optLatch; [self rebuildKeys]; break;
-                    case 5: self.cmdLatch = !self.cmdLatch; [self rebuildKeys]; break;
-                    case 6: [self typeChar:' ']; break;
-                    case 7: self.ctrlLatch = NO; self.optLatch = NO; self.cmdLatch = NO; self.shiftLatch = NO; [self pressSpecial:53]; break;
-                    case 8: [self pressSpecial:51]; break;
-                }
-            }];
-            kv.toggleOn = isLatch;
-            x += w + gap;
-        }
-    }
+    // Row 4 (bottom): 123 | ctrl | opt | cmd | space | cmd | 中 | ← | ↓ | →
+    NSString *pgTitle = (self.page == 0) ? @"123" : (self.page == 1 ? @"#+=" : @"ABC");
+    KbKeyView *kPg = [self makeKey:pgTitle fontSize:14.0 baseColor:[self modKeyColor] toggle:NO action:^{ self.page = (self.page + 1) % 3; [self rebuildKeys]; }];
+    KbKeyView *kCtrl = [self makeKey:@"control" fontSize:12.0 baseColor:[self modKeyColor] toggle:self.ctrlLatch action:^{ self.ctrlLatch = !self.ctrlLatch; [self rebuildKeys]; }];
+    KbKeyView *kOpt = [self makeKey:@"option" fontSize:12.0 baseColor:[self modKeyColor] toggle:self.optLatch action:^{ self.optLatch = !self.optLatch; [self rebuildKeys]; }];
+    KbKeyView *kCmd1 = [self makeKey:@"command" fontSize:12.0 baseColor:[self modKeyColor] toggle:self.cmdLatch action:^{ self.cmdLatch = !self.cmdLatch; [self rebuildKeys]; }];
+    KbKeyView *kSpace = [self makeKey:@"空格" fontSize:14.0 baseColor:[self normalKeyColor] toggle:NO action:^{ [self typeChar:' ']; }];
+    KbKeyView *kLang = [self makeKey:@"中/英" fontSize:13.5 baseColor:[self pillColor] toggle:NO action:^{ [self toggleLanguage]; }];
+    KbKeyView *kLeft = [self makeKey:@"←" fontSize:17.0 baseColor:[self modKeyColor] toggle:NO action:^{ [self pressSpecial:123]; }];
+    KbKeyView *kDown = [self makeKey:@"↓" fontSize:17.0 baseColor:[self modKeyColor] toggle:NO action:^{ [self pressSpecial:125]; }];
+    KbKeyView *kRight = [self makeKey:@"→" fontSize:17.0 baseColor:[self modKeyColor] toggle:NO action:^{ [self pressSpecial:124]; }];
 
-    // Bottom shortcut bar (y = 0..34)
-    {
-        CGFloat y = 0.0, sh = 34.0;
-        NSArray *bar = @[
-            @[@"⌘V 粘贴", @9, @1],
-            @[@"⌘C 复制", @8, @1],
-            @[@"⌘X 剪切", @7, @1],
-            @[@"⌘A 全选", @0, @1],
-            @[@"⌘Z 撤销", @6, @1],
-            @[@"⌘W 关窗", @13, @1],
-            @[@"⌘Q 退出", @12, @1],
-            @[@"中英切换", @0, @2],
-            @[@"收起键盘", @0, @3],
-        ];
-        CGFloat bw = (innerW - gap * (CGFloat)(bar.count - 1)) / bar.count;
-        CGFloat x = kMargin;
-        for (NSArray *b in bar) {
-            NSString *t = b[0];
-            CGKeyCode kc = (CGKeyCode)[b[1] intValue];
-            NSInteger kind = [b[2] integerValue];
-            NSColor *col = (kind == 3) ? [NSColor colorWithSRGBRed:0.38 green:0.16 blue:0.18 alpha:1.0] : [NSColor colorWithSRGBRed:0.16 green:0.28 blue:0.36 alpha:1.0];
-            [self makeBtnIn:self.keysContainer rect:NSMakeRect(x, y, bw, sh) title:t color:col action:^{
-                if (kind == 1) [self sendComboKey:kc flags:kCGEventFlagMaskCommand];
-                else if (kind == 2) [self toggleLanguage];
-                else { self.manualHideUntil = [[NSDate date] timeIntervalSince1970] + 20.0; [self.panel orderOut:nil]; }
-            }];
-            x += bw + gap;
-        }
-    }
+    self.langKeyView = kLang;
+    NSArray *row4 = @[kPg, kCtrl, kOpt, kCmd1, kSpace, kLang, kLeft, kDown, kRight];
+    NSArray *w4   = @[@1.2, @1.1, @1.1, @1.3, @4.9, @1.2, @1.0, @1.0, @1.0]; // total 14.9
+    [self layoutRowAtY:y0 - 4.0 * (rowH + gap) items:row4 weights:w4 rowH:rowH gap:gap];
 }
 
 - (void)buildPanel {
@@ -481,43 +425,85 @@ static const CGFloat kMargin = 12.0;
     p.becomesKeyOnlyIfNeeded = NO;
     p.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary);
 
-    NSView *root = [[NSView alloc] initWithFrame:frame];
-    root.wantsLayer = YES;
-    root.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    root.layer.backgroundColor = [NSColor colorWithSRGBRed:0.11 green:0.12 blue:0.15 alpha:0.98].CGColor;
-    root.layer.cornerRadius = 16.0;
-    root.layer.masksToBounds = YES;
-    root.layer.borderWidth = 1.0;
-    root.layer.borderColor = [[NSColor whiteColor] colorWithAlphaComponent:0.18].CGColor;
-    p.contentView = root;
+    // Liquid Glass background (real vibrancy once reduceTransparency is disabled)
+    NSVisualEffectView *ve = [[NSVisualEffectView alloc] initWithFrame:frame];
+    ve.material = NSVisualEffectMaterialHUDWindow;
+    ve.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    ve.state = NSVisualEffectStateActive;
+    ve.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    ve.wantsLayer = YES;
+    ve.layer.cornerRadius = 20.0;
+    ve.layer.masksToBounds = YES;
+    ve.layer.borderWidth = 1.0;
+    ve.layer.borderColor = [[NSColor whiteColor] colorWithAlphaComponent:0.16].CGColor;
+    p.contentView = ve;
 
-    KbHeaderView *hdr = [[KbHeaderView alloc] initWithFrame:NSMakeRect(0, kKbH - 40, kKbW, 40)];
-    hdr.wantsLayer = YES;
-    hdr.layer.backgroundColor = [NSColor colorWithSRGBRed:0.16 green:0.17 blue:0.22 alpha:1.0].CGColor;
-    [root addSubview:hdr];
+    // Draggable header band (height 42)
+    CGFloat hdrH = 42.0, hdrY = kKbH - hdrH;
+    KbHeaderView *hdr = [[KbHeaderView alloc] initWithFrame:NSMakeRect(0, hdrY, kKbW, hdrH)];
+    [ve addSubview:hdr];
 
-    NSTextField *title = [NSTextField labelWithString:@"⌨ 触摸小键盘"];
-    title.frame = NSMakeRect(kMargin, kKbH - 29, 128, 20);
-    title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightBold];
-    title.textColor = [NSColor whiteColor];
-    [root addSubview:title];
+    // Small pill helper for header
+    CGFloat xL = kMargin;
+    CGFloat btnH = 27.0, btnY = hdrY + (hdrH - btnH) * 0.5;
 
-    self.langKeyView = [self makeBtnIn:root rect:NSMakeRect(150, kKbH - 35, 310, 30) title:@"输入法" color:[NSColor colorWithSRGBRed:0.14 green:0.28 blue:0.40 alpha:1.0] action:^{ [self toggleLanguage]; }];
+    KbKeyView *topLang = [self makeKey:@"英文 · ABC" fontSize:12.5 baseColor:[self pillColor] toggle:NO action:^{ [self toggleLanguage]; }];
+    topLang.frame = NSMakeRect(xL, btnY, 108, btnH);
+    [ve addSubview:topLang];
+    self.topLangView = topLang;
+    xL += 116;
 
-    // Header hint label (pure text)
-    NSTextField *hint = [NSTextField labelWithString:@"Shift/Ctrl/⌥/⌘ 点一下锁存下一键 · 顶部拖动"];
-    hint.frame = NSMakeRect(476, kKbH - 29, 510, 20);
+    NSArray *leftPills = @[
+        @[@"esc", @50.0, @1],
+        @[@"⌘空格", @60.0, @2],
+        @[@"⌘C", @50.0, @3],
+        @[@"⌘V", @50.0, @4],
+        @[@"⌘A", @50.0, @5],
+    ];
+    for (NSArray *it in leftPills) {
+        NSString *t = it[0];
+        CGFloat w = [it[1] doubleValue];
+        NSInteger k = [it[2] integerValue];
+        KbKeyView *kv = [self makeKey:t fontSize:12.0 baseColor:[self pillColor] toggle:NO action:^{
+            switch (k) {
+                case 1: [self pressSpecial:53]; break;
+                case 2: [self sendComboKey:49 flags:kCGEventFlagMaskCommand]; break;
+                case 3: [self sendComboKey:8 flags:kCGEventFlagMaskCommand]; break;
+                case 4: [self sendComboKey:9 flags:kCGEventFlagMaskCommand]; break;
+                case 5: [self sendComboKey:0 flags:kCGEventFlagMaskCommand]; break;
+            }
+        }];
+        kv.frame = NSMakeRect(xL, btnY, w, btnH);
+        [ve addSubview:kv];
+        xL += w + 8.0;
+    }
+
+    NSTextField *hint = [NSTextField labelWithString:@"按住这里拖动键盘"];
     hint.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular];
-    hint.textColor = [NSColor colorWithWhite:0.78 alpha:1.0];
-    [root addSubview:hint];
+    hint.textColor = [NSColor colorWithWhite:1.0 alpha:0.45];
+    hint.sizeToFit;
+    hint.frame = NSMakeRect(NSMidX(frame) - hint.frame.size.width * 0.5, btnY + 5.0, hint.frame.size.width, 18);
+    [hdr addSubview:hint];
 
-    [self makeBtnIn:root rect:NSMakeRect(kKbW - 96, kKbH - 35, 82, 30) title:@"收起 ×" color:[NSColor colorWithSRGBRed:0.38 green:0.16 blue:0.18 alpha:1.0] action:^{
-        self.manualHideUntil = [[NSDate date] timeIntervalSince1970] + 20.0;
+    // Right pills
+    KbKeyView *hideBtn = [self makeKey:@"收起 ⌄" fontSize:12.5 baseColor:[self pillColor] toggle:NO action:^{
+        self.manualHideUntil = [[NSDate date] timeIntervalSince1970] + 18.0;
         [self.panel orderOut:nil];
     }];
+    CGFloat xr = kKbW - kMargin - 74.0;
+    hideBtn.frame = NSMakeRect(xr, btnY, 74, btnH);
+    [ve addSubview:hideBtn];
 
-    self.keysContainer = [[NSView alloc] initWithFrame:NSMakeRect(0, 10, kKbW, kKbH - 50)];
-    [root addSubview:self.keysContainer];
+    KbKeyView *quitBtn = [self makeKey:@"⌘Q" fontSize:12.0 baseColor:[self pillColor] toggle:NO action:^{ [self sendComboKey:12 flags:kCGEventFlagMaskCommand]; }];
+    quitBtn.frame = NSMakeRect(xr - 56.0, btnY, 50, btnH);
+    [ve addSubview:quitBtn];
+
+    KbKeyView *closeWinBtn = [self makeKey:@"⌘W" fontSize:12.0 baseColor:[self pillColor] toggle:NO action:^{ [self sendComboKey:13 flags:kCGEventFlagMaskCommand]; }];
+    closeWinBtn.frame = NSMakeRect(xr - 112.0, btnY, 50, btnH);
+    [ve addSubview:closeWinBtn];
+
+    self.keysContainer = [[NSView alloc] initWithFrame:NSMakeRect(0, 8, kKbW, kKbH - hdrH - 10)];
+    [ve addSubview:self.keysContainer];
 
     self.panel = p;
     [self rebuildKeys];
@@ -525,10 +511,21 @@ static const CGFloat kMargin = 12.0;
 }
 
 - (void)positionBottomCenter {
+    if (self.userMoved) return;
     NSScreen *scr = [NSScreen mainScreen];
-    NSRect vf = scr ? scr.visibleFrame : NSMakeRect(0, 0, 1696, 1200);
-    CGFloat x = NSMinX(vf) + (vf.size.width - kKbW) * 0.5;
-    CGFloat y = NSMinY(vf) + 8.0;
+    NSRect sf = scr ? scr.frame : NSMakeRect(0, 0, 1696, 1200);
+    NSRect vf = scr ? scr.visibleFrame : sf;
+    // Adapt width to actual logical screen width so it always spans cleanly (90% width, centered)
+    CGFloat w = MIN(kKbW, NSWidth(sf) * 0.90);
+    if (w < 1100) w = NSWidth(sf) * 0.96;
+    NSRect r = self.panel.frame;
+    r.size.width = w;
+    r.size.height = kKbH;
+    [self.panel setFrame:r display:NO];
+    CGFloat x = NSMinX(sf) + (NSWidth(sf) - w) * 0.5;
+    // Sit right above Dock so it does not cover Dock icons (visibleFrame bottom already excludes Dock)
+    CGFloat y = NSMinY(vf) + 6.0;
+    if (y < NSMinY(sf) + 60.0) y = NSMinY(sf) + 60.0;
     [self.panel setFrameOrigin:NSMakePoint(x, y)];
 }
 
@@ -538,6 +535,7 @@ static const CGFloat kMargin = 12.0;
         [self.panel orderOut:nil];
     } else {
         self.manualHideUntil = 0;
+        self.userMoved = NO;
         [self positionBottomCenter];
         [self.panel orderFrontRegardless];
         [self refreshLangLabel];
@@ -574,6 +572,7 @@ static const CGFloat kMargin = 12.0;
     }
     CFRelease(focused);
     if (isText) {
+        self.userMoved = NO;
         [self positionBottomCenter];
         [self.panel orderFrontRegardless];
         [self refreshLangLabel];
@@ -589,13 +588,14 @@ static const CGFloat kMargin = 12.0;
     (void)AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
 
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-    self.statusItem.button.title = @"⌨ 键盘";
-    self.statusItem.button.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium];
-    self.statusItem.button.toolTip = @"点击展开/收起虚拟小键盘（点文字框也会自动弹出）";
+    self.statusItem.button.title = @"⌨";
+    self.statusItem.button.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightMedium];
+    self.statusItem.button.toolTip = @"虚拟键盘（点击展开/收起）";
     self.statusItem.button.target = self;
     self.statusItem.button.action = @selector(togglePanel);
 
     [self buildPanel];
+    [self positionBottomCenter];
     [self.panel orderOut:nil];
     printf("KB_LAUNCHED ax_trusted_init=%d\n", AXIsProcessTrusted() ? 1 : 0); fflush(stdout);
     [NSTimer scheduledTimerWithTimeInterval:5.0 repeats:NO block:^(NSTimer *t) {
@@ -604,7 +604,9 @@ static const CGFloat kMargin = 12.0;
     }];
     self.focusTimer = [NSTimer scheduledTimerWithTimeInterval:0.6 target:self selector:@selector(checkFocusedField) userInfo:nil repeats:YES];
     if ([[[NSProcessInfo processInfo] arguments] containsObject:@"--show"]) {
+        [self positionBottomCenter];
         [self.panel orderFrontRegardless];
+        [self refreshLangLabel];
     }
 }
 @end
