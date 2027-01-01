@@ -17,17 +17,39 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
+import subprocess
 import sys
 import tempfile
 
 sys.dont_write_bytecode = True
 
 
+MOUNT_ROOT = None
+
+
 def write_real(p: Path, data: bytes, mode=0o644, uid=0, gid=0):
-    p.parent.mkdir(parents=True, exist_ok=True)
-    if os.path.islink(p):
+    # Materialize parent dirs inside seed image; never follow symlink out to OS template / runner root
+    if MOUNT_ROOT is not None:
+        parts = p.relative_to(MOUNT_ROOT).parts
+        cur = Path(MOUNT_ROOT)
+        for comp in parts[:-1]:
+            cur = cur / comp
+            if os.path.islink(cur):
+                os.unlink(cur)
+                cur.mkdir(parents=True, exist_ok=True)
+            elif not cur.exists():
+                cur.mkdir(parents=True, exist_ok=True)
+    else:
+        p.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["chflags", "nouchg,noschg", str(p.parent)], check=False,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if os.path.lexists(p):
+        subprocess.run(["chflags", "nouchg,noschg", str(p)], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         os.unlink(p)
-    p.write_bytes(data)
+    with open(p, "wb") as f:
+        f.write(data)
     os.chown(p, uid, gid)
     os.chmod(p, mode)
 
@@ -296,7 +318,7 @@ def main():
     from unixnu.cli import parser as cli_parser
     from unixnu.config import Context
     from unixnu.ipsw import Ipsw
-    ctx = Context(cli_parser().parse_args(["status", "-D", str(args.board), "--json"]))
+    ctx = Context(cli_parser().parse_args(["status", "-D", str(args.board), "--target", "DEBUG", "--json"]))
     os_image = Ipsw(ctx).disk_image("OS")
     assert Path(os_image).is_file(), f"OS image not found: {os_image}"
 
@@ -317,16 +339,23 @@ def main():
         orig_pack = m.packed_ramdisk.pack
 
         def pack_with_custom(raw, base):
-            mp = Path(str(raw) + ".mount")
+            global MOUNT_ROOT
+            mp = Path(str(raw) + ".mount_cfg")
+            if mp.exists():
+                shutil.rmtree(mp, ignore_errors=True)
             mp.mkdir(parents=True, exist_ok=True)
-            import subprocess
-            attached = plistlib.loads(__import__("subprocess").check_output(
-                ["hdiutil", "attach", "-nobrowse", "-owners", "on", "-mountpoint", str(mp), "-plist", str(raw)]
+            attached = plistlib.loads(subprocess.check_output(
+                ["hdiutil", "attach", "-nobrowse", "-owners", "on", "-noverify", "-mountpoint", str(mp), "-plist", str(raw)]
             ))
+            dev = attached["system-entities"][0]["dev-entry"]
             try:
+                MOUNT_ROOT = mp
                 apply_offline_config(mp)
             finally:
-                subprocess.run(["hdiutil", "detach", attached["system-entities"][0]["dev-entry"]], check=True)
+                MOUNT_ROOT = None
+                r = subprocess.run(["hdiutil", "detach", dev], capture_output=True, text=True)
+                if r.returncode != 0:
+                    subprocess.run(["hdiutil", "detach", dev, "-force"], check=True)
             orig_pack(raw, base)
 
         captured_os = [None]
@@ -348,7 +377,11 @@ def main():
                 "--skip-setup", "--user-stdin", "--auto-login", "--volume-uuid", str(uuid),
             ]
             sys.stdin = open(acc_path, "r", encoding="utf-8")
-            m.main()
+            try:
+                m.main()
+            except SystemExit as se:
+                if se.code not in (0, None):
+                    raise
         finally:
             sys.stdin = old_stdin
             sys.argv = old_argv

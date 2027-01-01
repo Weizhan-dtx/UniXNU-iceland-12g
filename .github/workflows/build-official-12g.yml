@@ -252,6 +252,12 @@ jobs:
         Path(os.environ['RUNNER_TEMP'] + '/wifi-sup/cdhash.txt').write_text(m.group(1) + '\n')
         print('SUPPLICANT_CDHASH=' + m.group(1))
         PY
+    - name: Fetch macOS IPSW OS components (before Data seed generation)
+      if: ${{ !inputs.preflight_only }}
+      working-directory: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU
+      run: |
+        set -euo pipefail
+        ./unixnu ipsw fetch -D "$BOARD_DIR" --target DEBUG
     - name: Build clean official Data seed with offline preferences (zero runtime setup scripts)
       id: seed
       if: ${{ !inputs.preflight_only }}
@@ -288,7 +294,6 @@ jobs:
         print('\n'.join(lines[:-1]))
         PY
     - name: Build kernel, package, UEFI firmware, payload and boot.img
-      if: ${{ !inputs.preflight_only }}
       id: release
       working-directory: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU
       env:
@@ -320,9 +325,10 @@ jobs:
         print(f'verified manifest: {manifest}')
         PY
         df -h "$CORE_DIR"
+      if: ${{ !inputs.preflight_only }}
     - name: Build & merge A840 NativeMetal (5b5e2af2) into payload.img FAT
       id: gpu_a840
-      if: ${{ !inputs.preflight_only && steps.release.outcome == 'success' }}
+      if: ${{ !inputs.preflight_only }}
       working-directory: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU
       run: |
         set -euo pipefail
@@ -330,7 +336,7 @@ jobs:
           --core "$CORE_DIR" --board "$BOARD_DIR" \
           --artifact-dir "$RUNNER_TEMP/embedded-boot"
     - name: Pack OnePlus ABL v4 embedded-FAT boot image (boot-opd2513-embedded.img)
-      if: ${{ !inputs.preflight_only && steps.release.outcome == 'success' }}
+      if: ${{ !inputs.preflight_only }}
       id: embedded_boot
       working-directory: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU
       run: |
@@ -340,14 +346,14 @@ jobs:
           --core "$CORE_DIR" --uefi "$UEFI_DIR" --board "$BOARD_DIR" --output "$out"
         ls -lh "$RUNNER_TEMP/embedded-boot/"
     - name: Offline verify clean image (TOML size, args, AKS linked, no setup.sh)
-      if: ${{ !inputs.preflight_only && steps.embedded_boot.outcome == 'success' }}
+      if: ${{ !inputs.preflight_only }}
       working-directory: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU
       run: |
         set -euo pipefail
         IMG="$RUNNER_TEMP/embedded-boot/boot-opd2513-embedded.img" \
         python3 "$BOARD_DIR/scripts/verify-clean-bootimg.py"
     - name: Upload boot image artifact and publish release
-      if: ${{ !inputs.preflight_only && steps.embedded_boot.outcome == 'success' }}
+      if: ${{ !inputs.preflight_only }}
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         IMG: ${{ runner.temp }}/embedded-boot/boot-opd2513-embedded.img
