@@ -498,8 +498,49 @@ extern "C" int boot_progress_pulse_anchor(uintptr_t,uint64_t,unsigned,unsigned,u
  * Remove each iceland_*_probe stub as its real driver archive is added. */
 extern "C" uint32_t native_ufs_dpu_map(unsigned,const uint64_t *,unsigned) {return 0;}
 extern "C" volatile uint32_t native_ufs_dpu_state = 0;
-// C++ linkage matches `extern void minimal_appleacm_probe(void);` in IcelandLegacyDisplayProbe.cpp.
-void minimal_appleacm_probe(void) {}
+// Kernel link bridge for weak_import symbols that have no definition in the applied XNU/core/archive set.
+// Static arm64e.kernel linking (including PAC $auth_ptr data slots) requires concrete addresses for these symbols.
+// Types and linkage below match each caller's extern declaration 1:1; variables are non-const (ArmCpu writes hook pointers).
+typedef int armcpu_boolean_t;
+typedef uint32_t armcpu_cpu_id_t;
+// 1-2. ArmCpu idle hook pointers (ArmCpu.cpp declares them as writable globals; NULL until armcpu-psci-idle != 0).
+extern "C" armcpu_boolean_t (*arm64_platform_idle_enter_hook)(armcpu_cpu_id_t, armcpu_boolean_t, armcpu_boolean_t (*)(void)) = nullptr;
+extern "C" void (*arm64_platform_idle_resume_hook)(armcpu_cpu_id_t) = nullptr;
+// 3-7. ArmCpu PSCI idle/sleep telemetry counters (IcelandBatteryProbe.cpp / IcelandDwc3.cpp, all NULL-checked or read-only).
+extern "C" volatile uint64_t armcpu_psci_idle_entries[8] = {0};
+extern "C" volatile uint32_t armcpu_psci_idle_fails[8] = {0};
+extern "C" void armcpu_psci_idle_hold(uint32_t bit, bool hold) { (void)bit; (void)hold; }
+extern "C" volatile uint32_t armcpu_sleep_psci_depth = 0u;
+extern "C" volatile uint32_t armcpu_sleep_psci_entries = 0u;
+// 8. MinimalAppleACM omitted (acm=0, stock AppleCredentialManager + acm_fastsim=1 used): C linkage matching MinimalAppleACM.h.
+extern "C" void minimal_appleacm_probe(void) {}
+// 9. External display state (ArmCpu.cpp weak_import): 0 = no external display active (matches panel-only default).
+extern "C" volatile uint32_t native_external_display_active = 0u;
+// 10-11. Kit NativeGOPPresenter callbacks (hard-called by main's NativeGOPPresenter::offer/waitSwap):
+// board NativeLegacyDisplay manages gpuRequest/transferred itself on offer() and handles completion via
+// native_legacy_gpu_complete -> gpuComplete -> finishGpuSwap (which never calls release()). So these two hooks
+// intentionally do not retain or touch private display fields (avoids refcount leaks / layout mismatches).
+extern "C" void native_legacy_gpu_bind(void *display, void *presenter) { (void)display; (void)presenter; }
+extern "C" __attribute__((visibility("hidden"))) void native_legacy_gpu_delivered(void *display) { (void)display; }
+// 12. Panel power-off flag (ArmCpu.cpp weak_import): 0 = panel on (safe conservative idle policy).
+extern "C" volatile uint32_t native_legacy_panel_off = 0u;
+// 13. Vectorized store read (NativeRamBlock.cpp): real implementation over native_ufs_store_read (returns 1 on success, 0 on failure),
+//     preserving exact data read semantics instead of a stub return value.
+extern "C" int native_ufs_store_read(uint64_t block, uint32_t count, void *dst);
+struct NativeUfsStoreRunBridge { uint64_t rel; uint32_t blocks; void *dst; };
+static_assert(sizeof(NativeUfsStoreRunBridge) == 24, "NativeUfsStoreRun ABI must be {u64, u32, pad4, void*} (24 bytes)");
+extern "C" int native_ufs_store_readv(const NativeUfsStoreRunBridge *runs, uint32_t count) {
+    if (!runs || count == 0u) return 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!native_ufs_store_read(runs[i].rel, runs[i].blocks, runs[i].dst)) return 0;
+    }
+    return 1;
+}
+// 14-16. sheng scheduler/sleep hooks (ArmCpu.cpp & NativeAdrenoPublish.cpp): no-op/false defaults matching iceland's
+// non-sheng scheduler path (author-community verified link fix; see device-records/iceland.toml CI round 16).
+extern "C" bool sheng_sched_has_active_gpu_render(void) { return false; }
+extern "C" void sheng_sched_note_gpu_client_thread(void) {}
+extern "C" volatile uint32_t sheng_system_sleeping = 0u;
 // Legacy UTRD bridge for the 12 MCQ/IRQ primitives declared in IcelandUfsApi.h.
 // Public iceland-board-ufs-pac.patch defines the non-MCQ opd_ufs_unixnu_* / opd_ufs_bootb_* UTRD primitives
 // in pexpert/arm/pe_kprintf.c, but leaves these MCQ/IRQ symbols undefined. Author device records note MCQ
