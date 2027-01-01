@@ -114,13 +114,79 @@ int main(int argc, const char **argv) {
             return (st == noErr) ? 0 : 1;
         }
         if ([mode isEqualToString:@"extract_gpu"]) { if (argc < 4) return 2; return extractGpuBundle(arg, [NSString stringWithUTF8String:argv[3]]); }
+        if ([mode isEqualToString:@"dfps"]) {
+            void *ioh = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
+            if (!ioh) { printf("DFPS_IOKIT_DLOPEN_FAIL\n"); return 1; }
+            typedef CFMutableDictionaryRef (*MatchFn)(const char *);
+            typedef uint32_t (*GetSvcFn)(uint32_t, CFMutableDictionaryRef);
+            typedef int32_t (*SetPropsFn)(uint32_t, CFTypeRef);
+            typedef CFTypeRef (*GetPropFn)(uint32_t, CFStringRef, CFTypeRef, uint32_t);
+            MatchFn matchFn = (MatchFn)dlsym(ioh, "IOServiceMatching");
+            GetSvcFn getSvcFn = (GetSvcFn)dlsym(ioh, "IOServiceGetMatchingService");
+            SetPropsFn setPropsFn = (SetPropsFn)dlsym(ioh, "IORegistryEntrySetCFProperties");
+            GetPropFn getPropFn = (GetPropFn)dlsym(ioh, "IORegistryEntryCreateCFProperty");
+            if (!matchFn || !getSvcFn || !setPropsFn || !getPropFn) { printf("DFPS_SYMS_MISSING\n"); return 1; }
+            uint32_t svc = getSvcFn(0, matchFn("AppleARMBacklight"));
+            if (!svc) { printf("DFPS_NO_BACKLIGHT_SVC\n"); return 2; }
+            for (int i = 0; i < 3; ++i) {
+                NSDictionary *req = @{@"dpu-dfps-stat": @1};
+                int32_t rc = setPropsFn(svc, (__bridge CFTypeRef)req);
+                CFTypeRef pr = getPropFn(svc, CFSTR("dpu-dfps-res"), NULL, 0);
+                NSString *s = pr ? [(__bridge NSString *)pr copy] : @"";
+                if (pr) CFRelease(pr);
+                int f0 = 0, f1 = 0, chz = 0;
+                if (s.length) {
+                    for (NSString *p in [s componentsSeparatedByString:@" "]) {
+                        if ([p hasPrefix:@"c="]) chz = [[p substringFromIndex:2] intValue];
+                        if ([p hasPrefix:@"f="]) {
+                            NSArray *sl = [[p substringFromIndex:2] componentsSeparatedByString:@"/"];
+                            f0 = [[sl objectAtIndex:0] intValue];
+                            if (sl.count > 1) f1 = [[sl objectAtIndex:1] intValue];
+                        }
+                    }
+                }
+                printf("DFPS_SAMPLE_%d rc=%d c=%d f=%d/%d estHz=%d/%d raw=%s\n", i, (int)rc, chz, f0, f1, f0*5, f1*5, [s UTF8String] ?: "");
+                fflush(stdout);
+                if (i < 2) usleep(400000);
+            }
+            return 0;
+        }
+        if ([mode isEqualToString:@"wins"]) {
+            void *cgh = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY);
+            typedef CFArrayRef (*ListWinFn)(uint32_t, uint32_t);
+            ListWinFn listFn = cgh ? (ListWinFn)dlsym(cgh, "CGWindowListCopyWindowInfo") : NULL;
+            if (!listFn) { printf("WINS_SYM_FAIL\n"); return 1; }
+            CFArrayRef raw = listFn(1 /*kCGWindowListOptionOnScreenOnly*/, 0 /*kCGNullWindowID*/);
+            NSArray *list = (__bridge_transfer NSArray *)raw;
+            int cnt0 = 0;
+            for (id obj in list) {
+                if (![obj isKindOfClass:[NSDictionary class]]) continue;
+                NSDictionary *w = (NSDictionary *)obj;
+                NSNumber *lay = w[(__bridge NSString *)kCGWindowLayer];
+                NSNumber *alp = w[(__bridge NSString *)kCGWindowAlpha];
+                NSString *owner = w[(__bridge NSString *)kCGWindowOwnerName] ?: @"?";
+                NSString *wn = w[(__bridge NSString *)kCGWindowName] ?: @"";
+                NSDictionary *bd = w[(__bridge NSString *)kCGWindowBounds];
+                CGRect r = CGRectZero;
+                if (bd) CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bd, &r);
+                if ([lay intValue] == 0 && [alp floatValue] > 0.01f && r.size.width > 80 && r.size.height > 80) cnt0++;
+                if (cnt0 <= 35) {
+                    printf("WIN layer=%d alpha=%.2f w=%.0f h=%.0f x=%.0f y=%.0f owner=%s name=%s\n",
+                           [lay intValue], [alp doubleValue], r.size.width, r.size.height, r.origin.x, r.origin.y,
+                           [owner UTF8String] ?: "?", [wn UTF8String] ?: "");
+                }
+            }
+            printf("ONSCREEN_WINDOWS_TOTAL=%lu LAYER0_APPS=%d\n", (unsigned long)list.count, cnt0);
+            fflush(stdout);
+            return 0;
+        }
         if ([mode isEqualToString:@"shot"]) {
             typedef CGImageRef (*DispShotFn)(CGDirectDisplayID);
             typedef CGImageRef (*WinShotFn)(CGRect, uint32_t, uint32_t, uint32_t);
             DispShotFn fn1 = (DispShotFn)dlsym(RTLD_DEFAULT, "CGDisplayCreateImage");
             WinShotFn fn2 = (WinShotFn)dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
             CGImageRef img = fn1 ? fn1(CGMainDisplayID()) : NULL;
-            if (!img && fn2) img = fn2(CGRectInfinite, 0 /*onScreenOnly*/, 0, 0);
+            if (!img && fn2) img = fn2(CGRectInfinite, 1 /*kCGWindowListOptionOnScreenOnly*/, 0, 0);
             if (!img) { printf("CG_SHOT_NULL\n"); return 1; }
             NSURL *u = [NSURL fileURLWithPath:arg];
             CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)u, CFSTR("public.png"), 1, NULL);

@@ -303,7 +303,7 @@ int main(void) {
     @autoreleasepool {
         NSString *saltHex = @"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         NSString *entHex = @"11e28b7ab91b94d34e81a4c5f20e9707a1e6ccd90ce68947b3023cec6b58e2b2005f5c1b3c230985e4ceb60104e26c02265f5aee325f7740c618bf6454ceda8679d97c874f36295b562aaf8dc62450fcecfc84e664e3fb888c8d5d198bc33273ebbf6134f70a964b0bd07373fc30fd9e288a84c93f7968ff7841d4dc65a7c0fe";
-        NSString *kcHex = @"0de82150a5d3af8ea3b91f7d";
+        NSString *kcHex = @"0de82150a5d7af8ea3b91f7d";
         NSData *salt = hexData(saltHex);
         NSData *entropy = hexData(entHex);
         NSData *kc = hexData(kcHex);
@@ -384,6 +384,7 @@ int main(void) {
         lw[@"TALLogoutSavesState"] = @NO;
         lw[@"DesktopPicture"] = @"/Library/Desktop Pictures/Wallpaper.png";
         [lw removeObjectForKey:@"disableAutoLogin"];
+        [lw removeObjectForKey:@"lastLoginPanic"];
         BOOL okLW = writeInPlace(lwPath, plistBin(lw), 0644, 0, 0);
 
         // 4. kcpassword (12-byte XOR of password)
