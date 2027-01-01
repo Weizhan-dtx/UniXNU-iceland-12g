@@ -307,6 +307,11 @@ jobs:
         set -euo pipefail
         git clone --no-tags https://github.com/zhangxucheng018/NativeMetal.git "$RUNNER_TEMP/NativeMetal"
         git -C "$RUNNER_TEMP/NativeMetal" checkout --detach 5620c1960cfd2d2fb6588a87cbf409ea61e52134
+        for p in "$BOARD_DIR"/patches/native-metal-a840/*.patch; do
+          echo "Applying iceland/a840-main compat patch: $p"
+          git -C "$RUNNER_TEMP/NativeMetal" apply --check "$p"
+          git -C "$RUNNER_TEMP/NativeMetal" apply "$p"
+        done
         echo "NATIVE_METAL_DIR=$RUNNER_TEMP/NativeMetal" >> "$GITHUB_ENV"
         export PATH="$(brew --prefix rustup)/bin:$HOME/.cargo/bin:$PATH"
         rustup toolchain install stable --profile minimal --component rust-src
