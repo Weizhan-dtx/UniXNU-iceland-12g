@@ -278,8 +278,8 @@ static const char *kPyWords[] = {
         CGEventKeyboardSetUnicodeString(up, (UniCharCount)n, buf);
         CGEventSetFlags(down, 0);
         CGEventSetFlags(up, 0);
-        CGEventPost(kCGHIDEventTap, down);
-        CGEventPost(kCGHIDEventTap, up);
+        CGEventPost(kCGSessionEventTap, down);
+        CGEventPost(kCGSessionEventTap, up);
     }
     if (down) CFRelease(down);
     if (up) CFRelease(up);
@@ -331,6 +331,44 @@ static const char *kPyWords[] = {
                 if (![out containsObject:s]) [out addObject:s];
             }
             break;
+        }
+    }
+    // 2.5 Jianpin (initial acronym) match, e.g. "nh" -> nihao -> 你好
+    if (py.length >= 2) {
+        for (const char **p = kPyWords; *p; ++p) {
+            NSString *item = [NSString stringWithUTF8String:*p];
+            NSArray *kv = [item componentsSeparatedByString:@"|"];
+            if (kv.count != 2) continue;
+            NSString *full = kv[0];
+            NSMutableString *acro = [NSMutableString string];
+            // take first letter of each syllable separated by apostrophe or use simple known syllable splits
+            // For common words in our table, match if full starts with py[0] and remaining letters form initials:
+            if (![full hasPrefix:[py substringToIndex:1]]) continue;
+            // Check simple syllable-initial match via greedy syllable dictionary prefix
+            NSUInteger pos = 0; BOOL okMatch = YES; NSUInteger pi = 0;
+            while (pos < full.length && pi < py.length) {
+                unichar wantC = [py characterAtIndex:pi];
+                if ([full characterAtIndex:pos] != wantC) { okMatch = NO; break; }
+                // find end of this syllable in full by matching next initial char or consuming valid syllable length
+                NSUInteger nextPos = pos + 1;
+                // try longest syllable match from pos..end that is in dict OR matches until next py initial
+                NSUInteger bestEnd = nextPos;
+                for (NSUInteger testEnd = pos + 2; testEnd <= full.length && testEnd <= pos + 6; ++testEnd) {
+                    NSString *sub = [full substringWithRange:NSMakeRange(pos, testEnd - pos)];
+                    NSString *kPre = [sub stringByAppendingString:@"|"];
+                    BOOL foundSyl = NO;
+                    for (const char **dp = kPyDict; *dp; ++dp) {
+                        if (strncmp(*dp, [sub UTF8String], sub.length) == 0 && (*dp)[sub.length] == '|') { foundSyl = YES; break; }
+                    }
+                    if (foundSyl) bestEnd = testEnd;
+                    (void)kPre;
+                }
+                pos = bestEnd;
+                pi++;
+            }
+            if (okMatch && pos == full.length && pi == py.length) {
+                if (![out containsObject:kv[1]]) [out addObject:kv[1]];
+            }
         }
     }
     // 3. Prefix phrase matches (e.g. ni -> nihao 你好)
