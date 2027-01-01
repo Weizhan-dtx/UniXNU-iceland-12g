@@ -106,7 +106,7 @@ jobs:
         set -euo pipefail
         git clone --no-tags https://github.com/UniXNU/UniXNU.git "$CORE_DIR"
         git -C "$CORE_DIR" checkout --detach "$CORE_REF"
-        git -C "$CORE_DIR" submodule update --init --recursive -- drivers/DarwinBoot drivers/QcomGeniSpi
+        git -C "$CORE_DIR" submodule update --init --recursive -- drivers/DarwinBoot drivers/QcomGeniSpi drivers/Adreno740 drivers/GopFramebuffer
         # OPD2513: UniXNURamDiskDxe unconditionally reads hardcoded mailbox 0xA70FF000, which
         # is unmapped on OPD2513 and causes a synchronous data abort at entry. Patch it to use
         # /chosen linux,initrd-start/end directly (populated by OnePlus ABL from boot.img ramdisk).
@@ -118,10 +118,10 @@ jobs:
         echo "OPD2513 core patches applied on core $CORE_REF"
         git clone --no-tags https://github.com/UniXNU/UniXNU-sheng.git "$SHENG_DIR"
         git -C "$SHENG_DIR" checkout --detach "$SHENG_REF"
-        # Official iceland SoC feed (feeds.toml local = "../UniXNU-sm8850-common" @ 8ac73ef, mirrored by zhangxucheng018)
-        git clone --no-tags https://github.com/zhangxucheng018/UniXNU-sm8850-common.git "$WORKSPACE_ROOT/checkouts/UniXNU-sm8850-common"
-        git -C "$WORKSPACE_ROOT/checkouts/UniXNU-sm8850-common" checkout --detach 8ac73efcac953fcdf3d67fbc6151dacf2d8a8fc4
-        echo "SM8850 SoC common checkout pinned at 8ac73efcac953fcdf3d67fbc6151dacf2d8a8fc4"
+        # SoC feed: device-verified SM8850P platform-power patch feed (verified locally 194/194 git apply on c98200f core)
+        git clone --no-tags https://github.com/qqraise/UniXNU-sm8850-common.git "$WORKSPACE_ROOT/checkouts/UniXNU-sm8850-common"
+        git -C "$WORKSPACE_ROOT/checkouts/UniXNU-sm8850-common" checkout --detach 03b88d1157b767e2ed3150a2f5558a3f4439fbc2
+        echo "SM8850 SoC feed pinned at qqraise 03b88d1157b767e2ed3150a2f5558a3f4439fbc2 (platform-power.patch)"
         git -C "$SHENG_DIR" submodule update --init --recursive -- \
           drivers/Ath12kWifi drivers/ShengHidInput drivers/QcaBluetooth drivers/QcomDwc3 drivers/QcomIris
         # QcomIris gitignores deps/ rather than storing it as a gitlink; run its official SHA-256-pinned fetch tool.
@@ -297,6 +297,20 @@ jobs:
         (core / 'unixnu.local.toml').write_text('\n'.join(lines) + '\n')
         print('\n'.join(lines[:-1]))
         PY
+    - name: Checkout official iceland/a840-main NativeMetal and Rust rust-src toolchain
+      id: nm_a840
+      if: ${{ !inputs.preflight_only }}
+      run: |
+        set -euo pipefail
+        git clone --no-tags https://github.com/zhangxucheng018/NativeMetal.git "$RUNNER_TEMP/NativeMetal"
+        git -C "$RUNNER_TEMP/NativeMetal" checkout --detach 5620c1960cfd2d2fb6588a87cbf409ea61e52134
+        echo "NATIVE_METAL_DIR=$RUNNER_TEMP/NativeMetal" >> "$GITHUB_ENV"
+        export PATH="$(brew --prefix rustup)/bin:$HOME/.cargo/bin:$PATH"
+        rustup toolchain install stable --profile minimal --component rust-src
+        rustup default stable
+        rustup component add rust-src --toolchain stable
+        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
     - name: Build kernel, package, UEFI firmware, payload and boot.img
       id: release
       working-directory: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU
@@ -330,15 +344,6 @@ jobs:
         PY
         df -h "$CORE_DIR"
       if: ${{ !inputs.preflight_only }}
-    - name: Build & merge A840 NativeMetal (5b5e2af2) into payload.img FAT
-      id: gpu_a840
-      if: ${{ !inputs.preflight_only }}
-      working-directory: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU
-      run: |
-        set -euo pipefail
-        python3 "$BOARD_DIR/scripts/12g/inject-a840-gpu.py" \
-          --core "$CORE_DIR" --board "$BOARD_DIR" \
-          --artifact-dir "$RUNNER_TEMP/embedded-boot"
     - name: Pack OnePlus ABL v4 embedded-FAT boot image (boot-opd2513-embedded.img)
       if: ${{ !inputs.preflight_only }}
       id: embedded_boot

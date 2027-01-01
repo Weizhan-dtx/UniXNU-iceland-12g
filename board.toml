@@ -117,7 +117,7 @@ kernel-ctrr-to-be-enabled = 0
 # 12GB unit high DDR window: 0x8c0000000 + 0x240000000 (9 GiB) up to physical top 0xb00000000.
 dram_size = "0x240000000"
 volume = "ICELANDESP"
-size_mib = 200
+size_mib = 288
 timeout = 1
 loader = "firmware"
 title = "UniXNU macOS (OPD2513)"
@@ -203,7 +203,8 @@ persistent_data = true
 
 [payload.runtime]
 # Base runtime only; scripts/12g/inject-a840-gpu.py merges A840 NativeMetal (5b5e2af2) into payload FAT.
-gpu_addon = false
+gpu_addon = true
+gpu_backend = "native"
 tool = "scripts/build-boot-runtime.py"
 target = "macos27"
 build = "26C5035r"

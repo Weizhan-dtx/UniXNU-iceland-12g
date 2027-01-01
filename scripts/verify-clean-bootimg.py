@@ -138,7 +138,10 @@ def main():
     gpu = fs.read_file(["EFI", "UNIXNU", "PAYLOADS", "KERNEL~1.GPU"])
     names = unpack_83(gpu)
     print("[INFO] NGPUADD2 entries:", len(names))
-    assert "GPUBundles/NativeAdrenoMetal.bundle/Contents/MacOS/NMAdrenoMetal" in names
+    execs = [n for n in names if n.startswith("GPUBundles/NativeAdrenoMetal.bundle/Contents/MacOS/")]
+    print("[INFO] NativeAdrenoMetal executables:", execs)
+    assert execs, "NativeAdrenoMetal.bundle/Contents/MacOS/* missing in GPU addon"
+    assert "bootshim/apfs_boot_util" in names, "official bootshim/apfs_boot_util missing from runtime GPU addon"
     assert "GPUBundles/NativeAdrenoMetal.publish" in names
     assert "Library/LaunchDaemons/org.unixnu.setup.plist" not in names, "runtime setup LaunchDaemon must NOT be injected!"
     assert "cfg/setup.sh" not in names
