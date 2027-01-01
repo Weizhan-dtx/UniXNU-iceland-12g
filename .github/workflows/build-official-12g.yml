@@ -408,6 +408,14 @@ jobs:
         python3 "$BOARD_DIR/scripts/12g/pack-opd2513-bootimg.py" \
           --core "$CORE_DIR" --uefi "$UEFI_DIR" --board "$BOARD_DIR" --output "$out"
         ls -lh "$RUNNER_TEMP/embedded-boot/"
+    - name: Upload boot-opd2513-embedded as Actions artifact (guaranteed deliverable)
+      if: ${{ !inputs.preflight_only }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: boot-opd2513-embedded
+        path: ${{ runner.temp }}/embedded-boot/boot-opd2513-embedded.img
+        if-no-files-found: error
+        retention-days: 7
     - name: Offline verify clean image (TOML size, args, AKS linked, no setup.sh)
       if: ${{ !inputs.preflight_only }}
       working-directory: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU
@@ -423,9 +431,9 @@ jobs:
         CORE_REF_IN: ${{ inputs.core_ref }}
       run: |
         set -euo pipefail
-        sha=$(sha256sum "$IMG" | awk '{print $1}')
+        sha=$(shasum -a 256 "$IMG" | awk '{print $1}')
         tag="official-12g-${GITHUB_RUN_NUMBER}"
-        gh release create "$tag" "$IMG" "$RUNNER_TEMP/embedded-boot/injection-report.json" --repo "$GITHUB_REPOSITORY" --title "Official c98200f 12G baseline ($tag)" --notes "Pure official c98200f + 12GB/256GB memory-table and UFS LBA. core_ref=$CORE_REF_IN sha256=$sha"
+        gh release create "$tag" "$IMG" "$RUNNER_TEMP/embedded-boot/boot-opd2513-embedded.json" --repo "$GITHUB_REPOSITORY" --title "Official c98200f 12G baseline ($tag)" --notes "Official clean 12G baseline with NativeAdrenoMetal (iceland/a840-main), Erhai KeyStoreStandIn + acm_fastsim=1. core_ref=$CORE_REF_IN sha256=$sha"
         echo "RELEASE_TAG=$tag SHA256=$sha" >> "$GITHUB_STEP_SUMMARY"
 'on':
   workflow_dispatch:
