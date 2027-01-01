@@ -698,7 +698,7 @@ void cpufreqWorker(void *arg, wait_result_t) {
                 if (lpmActive && lpmCapLvl[d] < effCap) effCap = lpmCapLvl[d];
                 // Hard sustained power ceiling: 4.4GHz draws 3x power of 2.8GHz and trips 100C wall in <1s on passive cooling.
                 // Cap sustained OPP to ~70% (~2.6GHz) for everyday modes (0/1/2), ~78% (~3.0GHz) for mode 3; touch still ramps in <10ms to cap.
-                const uint32_t sustainedMax = thUnlock ? domTarget[d] : pctLvl(d, (pMode >= 3u) ? 78u : 70u);
+                const uint32_t sustainedMax = (__atomic_load_n(&iceland_thermal_unlock, __ATOMIC_RELAXED) != 0) ? domTarget[d] : pctLvl(d, (perfMode >= 3u) ? 78u : 70u);
                 if (sustainedMax < effCap) effCap = sustainedMax;
                 if (balMode && balCapLvl[d] < effCap) effCap = balCapLvl[d];
                 if (perfHigh && !bootBoost && perfCapLvl[d] < effCap) effCap = perfCapLvl[d];
