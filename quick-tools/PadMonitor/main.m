@@ -3154,11 +3154,14 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
     (void)sender; (void)flag;
-    // Clicking Dock icon toggles the quick console card (not the large main window).
+    // Clicking Dock icon toggles the quick console card (never auto-open the large main window).
+    if (!self.window.isVisible || flag) {
+        [self.window orderOut:nil];
+    }
     [self toggleFloatingWidget];
     [self syncTimersForVisibility];
     [self refreshHardware];
-    return YES;
+    return NO;
 }
 - (void)hideWindow:(id)s   { (void)s; [self.window orderOut:nil]; [self syncTimersForVisibility]; }
 - (void)quitApp:(id)s      { (void)s; [NSApp terminate:nil]; }

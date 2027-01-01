@@ -29,6 +29,8 @@ jobs:
           cp quick-tools/PadMonitor/Info.plist "$OUTD/PadMonitor.app/Contents/Info.plist"
           clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             quick-tools/PadMonitor/main.m             -framework Cocoa -framework IOKit -framework CoreGraphics -framework CoreAudio -framework QuartzCore             -o "$OUTD/PadMonitor.app/Contents/MacOS/PadMonitor"
           chmod 755 "$OUTD/PadMonitor.app/Contents/MacOS/PadMonitor"
+          mkdir -p "$OUTD/PadMonitor.app/Contents/Resources"
+          cp quick-tools/PadMonitor/AppIcon.icns "$OUTD/PadMonitor.app/Contents/Resources/AppIcon.icns"
           codesign --force --sign - --identifier com.unixnu.padmonitor "$OUTD/PadMonitor.app"
           (cd "$OUTD" && ditto -c -k --sequesterRsrc --keepParent PadMonitor.app PadMonitor.app.zip)
           clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/btctl.m -framework Foundation -framework CoreBluetooth -framework IOBluetooth -framework IOKit             -o "$OUTD/btctl"
@@ -113,7 +115,7 @@ jobs:
           cat "$OUTD/aud/trust.json"
           (cd "$OUTD/aud" && ditto -c -k --sequesterRsrc --keepParent ShengAudio.driver "$OUTD/ShengAudio.driver.zip")
           python3 - <<'PY'
-          import json, os, shutil
+          import json, os
           from pathlib import Path
           outd = Path(os.environ['RUNNER_TEMP']) / 'utools'
           t = json.loads((outd / 'aud/trust.json').read_text())['cdhash'].strip()
