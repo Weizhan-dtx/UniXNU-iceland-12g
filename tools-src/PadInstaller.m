@@ -78,7 +78,7 @@ static int runTask(NSString *launch, NSArray *args, NSString **outLog) {
 
 - (NSArray *)catalogData {
     NSMutableArray *arr = [NSMutableArray array];
-    void (^add)(NSString *, NSString *, NSString *, NSString *, NSString *, NSString *, NSString *) =
+    void (^add)(NSString *, NSString *, NSString *, NSString *, NSString *, NSString *) =
     ^(NSString *n, NSString *d, NSString *r, NSString *u, NSString *eh, NSString *site) {
         PKAppItem *it = [PKAppItem new];
         it.name = n; it.desc = d; it.repo = r; it.directURL = u; it.extHint = eh; it.siteURL = site;
