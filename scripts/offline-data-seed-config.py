@@ -26,6 +26,7 @@ sys.dont_write_bytecode = True
 
 
 MOUNT_ROOT = None
+OS_MOUNT_DIR = [None]
 
 
 def write_real(p: Path, data: bytes, mode=0o644, uid=0, gid=0):
@@ -156,7 +157,6 @@ exit 0
 '''
 
 
-pack_hook_os = [None]
 
 def apply_offline_config(mount: Path):
     now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None, microsecond=0)
@@ -247,10 +247,10 @@ def apply_offline_config(mount: Path):
 
     # Timezone Asia/Shanghai
     tz_data = None
-    cands = []
-    if pack_hook_os[0] is not None:
-        cands += [pack_hook_os[0] / "usr/share/zoneinfo/Asia/Shanghai", pack_hook_os[0] / "var/db/timezone/zoneinfo/Asia/Shanghai"]
-    cands += [Path("/usr/share/zoneinfo/Asia/Shanghai"), Path("/var/db/timezone/zoneinfo/Asia/Shanghai")]
+    cands = [Path("/usr/share/zoneinfo/Asia/Shanghai"), Path("/var/db/timezone/zoneinfo/Asia/Shanghai")]
+    os_root = OS_MOUNT_DIR[0]
+    if os_root is not None:
+        cands += [Path(os_root) / "usr/share/zoneinfo/Asia/Shanghai", Path(os_root) / "var/db/timezone/zoneinfo/Asia/Shanghai"]
     for cp in cands:
         try:
             if cp.is_file() and not cp.is_symlink() and cp.stat().st_size > 50:
@@ -263,10 +263,18 @@ def apply_offline_config(mount: Path):
     # Native macOS marker preventing Spotlight from indexing Data volume (zero mdutil runtime commands)
     write_real(mount / ".metadata_never_index", b"", 0o644)
     lt = mount / "private/etc/localtime"
+    if MOUNT_ROOT is not None:
+        for comp in ("private", "etc"):
+            pass
+        for cur in (mount / "private", mount / "private/etc"):
+            if os.path.islink(cur):
+                os.unlink(cur)
+            cur.mkdir(parents=True, exist_ok=True)
+    else:
+        lt.parent.mkdir(parents=True, exist_ok=True)
     if os.path.lexists(lt):
         os.unlink(lt)
     os.symlink("/var/db/timezone/zoneinfo/Asia/Shanghai", lt)
-    os.chown(lt, 0, 0, follow_symlinks=False)
 
     # Erhai-style launchd disabled jobs (offline, loaded before first spawn -> zero hang callers)
     sys_dis = {
@@ -358,13 +366,11 @@ def main():
                     subprocess.run(["hdiutil", "detach", dev, "-force"], check=True)
             orig_pack(raw, base)
 
-        captured_os = [None]
         orig_build = m.build
         def build_wrap(parser, a_ns, os_mount):
-            captured_os[0] = Path(os_mount)
+            OS_MOUNT_DIR[0] = Path(os_mount)
             return orig_build(parser, a_ns, os_mount)
         m.build = build_wrap
-        pack_hook_os[0] = captured_os
         m.packed_ramdisk.pack = pack_with_custom
         old_argv = sys.argv
         old_stdin = sys.stdin
