@@ -71,6 +71,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ath12k_src"
           tar -xzf "$RUNNER_TEMP/ath12k.tar.gz" -C "$RUNNER_TEMP/ath12k_src" --strip-components=1
           MOD="$RUNNER_TEMP/ath12k_src"
+          bash "$MOD/tools/fetch-sources.sh"
           python3 "$MOD/tools/build-supplicant.py" --target macos --jobs 8
           OUTD="$RUNNER_TEMP/utools"
           cp "$MOD/out/wpa-macos/bin/wpa_supplicant" "$OUTD/unixnu-wpa_supplicant"
@@ -101,6 +102,7 @@ jobs:
                   break
           PY
       - name: Pack tools into one zip
+        if: always()
         shell: bash
         run: |
           set -euo pipefail
