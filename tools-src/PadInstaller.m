@@ -85,7 +85,7 @@ static NSString *humanMB(unsigned long long b) {
 
 - (NSArray *)buildCatalog {
     NSMutableArray *a = [NSMutableArray array];
-    void (^add)(NSString *, NSString *, NSString *, NSString *, NSString *, NSString *, NSString *, NSString *, NSString *, NSString *, NSInteger) =
+    void (^add)(NSString *, NSString *, NSColor *, NSString *, NSString *, NSString *, NSString *, NSString *, NSString *, NSString *, NSInteger) =
     ^(NSString *name, NSString *icon, NSColor *col, NSString *desc, NSString *cat, NSString *url, NSString *jc, NSString *jk, NSString *eh, NSString *site, NSInteger mode) {
         PKAppItem *it = [PKAppItem new];
         it.name=name; it.shortIcon=icon; it.brandColor=col; it.desc=desc; it.cat=cat;
@@ -277,12 +277,8 @@ static NSString *humanMB(unsigned long long b) {
     t.arguments = @[@"-fL", @"--connect-timeout", @"20", @"--retry", @"2",
                     @"-A", @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
                     @"-o", dest, url];
-    NSPipe *errp = [NSPipe pipe];
-    t.standardError = errp; t.standardOutput = errp;
-    // Read stderr async so pipe buffer never fills up
-    [errp.fileHandleForReading setReadHandler:^(NSFileHandle *fh) {
-        (void)fh.readDataToEndOfFile; // drain or ignore
-    }];
+    t.standardError = [NSFileHandle fileHandleWithNullDevice];
+    t.standardOutput = [NSFileHandle fileHandleWithNullDevice];
     @try { [t launch]; } @catch (NSException *ex) { [self appendLog:[ex description]]; return NO; }
 
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -425,7 +421,7 @@ static NSString *humanMB(unsigned long long b) {
 - (void)onOpenSite:(NSButton *)sender {
     NSInteger idx = sender.tag;
     if (idx < 0 || (NSUInteger)idx >= self.catalog.count) return;
-    NSURL *u = [NSURL URLWithString:self.catalog[idx].siteURL];
+    NSURL *u = [NSURL URLWithString:((PKAppItem *)self.catalog[idx]).siteURL];
     if (u) [[NSWorkspace sharedWorkspace] openURL:u];
 }
 
