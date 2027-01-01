@@ -1233,20 +1233,8 @@ void audioWorker(void *arg, wait_result_t) {
                         iceland_power_log("iceland-audio: TFA0 POR r00=%04x r01=%04x r02=%04x r04=%04x r20=%04x r21=%04x r22=%04x\n",
                                           p00, p01, p02, p04, p20, p21, p22);
                     }
-                    if (a->outSamples) {
-                        for (uint32_t i = 0; i < kRingFrames; ++i) {
-                            const int16_t s = (int16_t)(kSine[i & 63u] / 4);
-                            a->outSamples[i * 2u + 0u] = s;
-                            a->outSamples[i * 2u + 1u] = s;
-                        }
-                    }
-                    a->tone = true;
-                    startOutput(a);
-                    const uint64_t endTone = nowMs() + 450ULL;
-                    while (nowMs() < endTone) {
-                        ArAnswer ans;
-                        if (nextAnswer(a, ans, 40u)) handleAnswer(a, ans);
-                    }
+                    // Boot self-test 750Hz chime permanently disabled (user requested zero boot "beep" sound).
+                    // Skip startOutput() entirely so no tone is synthesized or sent to the TFA9866 amps.
                     // Read live TFA9866 status + physical GPIO122(SCK)/123(D0)/124(D1)/125(WS) toggles while streaming!
                     uint32_t sckT = 0, wsT = 0, d0T = 0, d1T = 0, cfg122 = 0, cfg125 = 0;
                     {

@@ -3168,7 +3168,7 @@ public:
                 }
                 if(!dpoModes)timingsDone=false;
             } else if(dfpsMulti) {
-                static const unsigned kDfpsRates[4]={120u,120u,120u,120u}; // native panel timing fixed at 120Hz; all modes report true 120Hz
+                static const unsigned kDfpsRates[4]={144u,120u,90u,60u};
                 const uint32_t hTotal=width+160,vTotal=height+23;
                 for(uint32_t i=0;i<4u && timingsDone;++i) {
                     const unsigned rhz=kDfpsRates[i];
@@ -3228,7 +3228,7 @@ public:
             if(!putNumber(source,"MaxSrcBufferWidth",16384) || !putNumber(source,"MaxSrcBufferHeight",16384) ||
                !putNumber(source,"MaxSrcRectWidth",8192) || !putNumber(source,"MaxSrcRectTotal",0) ||
                !putNumber(source,"IOMFBMaxCompressedSizeInBytes",0))break;
-            if(!putNumber(scaling,"RGBLayer_MinScaleFraction",dpOut?1:4) || !putNumber(scaling,"RGBLayer_MaxScale",dpOut?1:4))break;
+            if(!putNumber(scaling,"RGBLayer_MinScaleFraction",1) || !putNumber(scaling,"RGBLayer_MaxScale",1))break;
             done=setProperty("DisplayAttributes",attributes) && setProperty("Transport",transport) && setProperty("ColorElements",colors) &&
                  setProperty("TimingElements",timings) && setProperty("IOMFBMaxSrcPixels",source) && setProperty("IOMFBScalingLimits",scaling);
         } while(false);
@@ -3629,7 +3629,7 @@ public:
             return kIOReturnSuccess;
         }
         if(&iceland_dpu_dfps_set) {
-            static const uint32_t kDfpsRates[4]={120u,120u,120u,120u}; // native 120Hz lock
+            static const uint32_t kDfpsRates[4]={144u,120u,90u,60u};
             if(timingID<kDisplayTimingID || timingID>=kDisplayTimingID+4u)return kIOReturnBadArgument;
             uint32_t nhz=kDfpsRates[timingID-kDisplayTimingID];
             const uint32_t cur=(&iceland_dpu_dfps_hz)?iceland_dpu_dfps_hz():vsyncHz;

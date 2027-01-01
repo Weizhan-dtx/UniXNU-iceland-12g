@@ -1251,7 +1251,7 @@ static void gpuDcvsThread(void *, wait_result_t) {
             const uint64_t bwHold = perfMax ? (uiBurstTicks * 6 / 5) : (perfHi ? uiBurstTicks : (uiBurstTicks * 2 / 5));
             sCpuBwHoldUntil = t + bwHold;
         }
-        uint32_t minBw = 2u;
+        uint32_t minBw = 3u; // Playbook S5 safeBw floor = 3 (never BW0/BW2 standby)
         if (((perfMaxGpuActive && smoothBusy >= 35u) || (perfHi && (cpuMaxUtil >= bwCpuThresh || t < sCpuBwHoldUntil)) || (perfMax && (cpuMaxUtil >= bwCpuThresh || t < sCpuBwHoldUntil))) && lastBattT < 425) {
             minBw = perfMax ? 11u : 9u; // Extreme=BW11, Perf=BW9 (untouched)
         } else if (lastGpuT < 1010 && lastBattT < 450) {
@@ -1266,10 +1266,10 @@ static void gpuDcvsThread(void *, wait_result_t) {
                 if (smoothBusy >= 55u || cpuMaxUtil >= 68u) minBw = 4u;
                 else if (uiActive) minBw = 3u;
             } else {
-                // Balanced (<=~8W): never yank BW6 on idle 0%-GPU CPU background wakeups.
-                if (smoothBusy >= 58u || cur >= 12u) minBw = 6u;
-                else if (smoothBusy >= 36u || cur >= 10u || (lastBattT < 425 && t < sCpuBwHoldUntil)) minBw = 5u;
-                else if (uiActive || smoothBusy >= 20u || cpuMaxUtil >= 60u) minBw = 4u;
+                // Balanced UI/animation needs LPDDR5X BW7~BW8 for 3392x2400 Liquid Glass blur; relax to BW3 only at true idle.
+                if (smoothBusy >= 45u || cur >= 12u) minBw = 8u;
+                else if (uiActive || smoothBusy >= 22u) minBw = 7u;
+                else minBw = 3u;
             }
         }
         if (wakeQuiet && !uiActive && minBw > 5u) minBw = 5u;
