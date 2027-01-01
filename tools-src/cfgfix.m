@@ -206,6 +206,49 @@ static void writeTccGrants(void) {
     }
 }
 
+
+static void writeWeatherNanjing(void) {
+    NSDictionary *nanjing = @{
+        @"Name": @"南京",
+        @"PreciseName": @"南京市",
+        @"Country": @"中国",
+        @"Lat": @32.0603,
+        @"Lon": @118.7969,
+        @"TimeZone": @"Asia/Shanghai",
+        @"SecondsFromGMT": @28800,
+        @"CitySearchTitle": @"南京",
+        @"UpateTime": [NSDate date],
+        @"CityTimeZoneUpdateDateKey": @1798700000.0,
+    };
+    NSArray *dests = @[
+        @"/Users/unixnu/Library/Group Containers/group.com.apple.weather/Library/Preferences/group.com.apple.weather.plist",
+        @"/Users/unixnu/Library/Preferences/group.com.apple.weather.plist",
+    ];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *dp in dests) {
+        NSString *dir = [dp stringByDeletingLastPathComponent];
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSMutableDictionary *m = [readDict(dp) mutableCopy];
+        NSMutableArray *cities = [NSMutableArray array];
+        [cities addObject:nanjing];
+        NSArray *oldC = [m[@"Cities"] isKindOfClass:[NSArray class]] ? m[@"Cities"] : @[];
+        for (id c in oldC) {
+            if ([c isKindOfClass:[NSDictionary class]]) {
+                NSString *nm = ((NSDictionary *)c)[@"Name"];
+                if (nm && ![nm isEqualToString:@"南京"] && ![nm containsString:@"上海"]) [cities addObject:c];
+            }
+        }
+        m[@"Cities"] = cities;
+        m[@"LocalWeather"] = nanjing;
+        m[@"PrefsVersion"] = @"2.1";
+        m[@"LastUpdated"] = [NSDate date];
+        writeInPlace(dp, plistBin(m), 0600, 501, 20);
+        // Also chown parent group container dirs so group container sandbox can read them
+        chown([dir fileSystemRepresentation], 501, 20);
+    }
+    printf("WEATHER_NANJING_WRITTEN\n"); fflush(stdout);
+}
+
 static void writeExtraPlists(void) {
     NSDictionary *gd = @{
         @"AppleLanguages": @[@"zh-Hans", @"en"],
@@ -240,6 +283,7 @@ static void writeExtraPlists(void) {
     writeInPlace(@"/Users/unixnu/Library/Preferences/com.unixnu.padmonitor.plist", plistBin(pm), 0600, 501, 20);
 
     writeCleanDock();
+    writeWeatherNanjing();
     writeHIToolbox();
     writeTccGrants();
 }

@@ -94,33 +94,27 @@ static NSString *hexOfStr(NSString *s) {
 - (void)pollClassic {
     @try {
         double now = [[NSDate date] timeIntervalSince1970];
-        if (self.curInq && ![self.curInq isInquiring] && self.lastInqStart > 0) {
-            // Finished naturally: harvest final foundDevices list.
+        // Never cancel a running inquiry: 8s inquiryLength, harvest & rotate after >= 11s elapsed.
+        if (self.curInq && now - self.lastInqStart >= 11.0) {
             NSArray *devs = [self.curInq foundDevices] ?: @[];
             [self recordClassicDevices:devs];
+            [self.curInq stop];
             printf("BT_CLASSIC_INQUIRY_DONE round=%d found=%lu\n", self.inqRound, (unsigned long)devs.count);
             fflush(stdout);
             self.curInq = nil;
-            self.lastInqStart = 0;
         }
-        // Restart at most every 10s (8s inquiry + settle), never cancel a running inquiry!
-        if (!self.curInq && now - self.lastInqStart >= 10.0) {
+        if (!self.curInq && now - self.lastInqStart >= 11.0) {
             IOBluetoothDeviceInquiry *inq = [[IOBluetoothDeviceInquiry alloc] init];
             [self.inqHold addObject:inq];
-            while ([self.inqHold count] > 2) [self.inqHold removeObjectAtIndex:0];
+            while ([self.inqHold count] > 3) [self.inqHold removeObjectAtIndex:0];
             [inq setInquiryLength:8];
             IOReturn rc = [inq start];
             self.inqRound++;
             printf("BT_CLASSIC_START_ONCE round=%d rc=0x%x len=8\n", self.inqRound, (unsigned int)rc);
             fflush(stdout);
-            if (rc == 0) {
-                self.curInq = inq;
-                self.lastInqStart = now;
-            } else {
-                self.lastInqStart = now - 7.0; // retry in 3s on transient busy
-            }
+            self.curInq = inq;
+            self.lastInqStart = now;
         } else if (self.curInq) {
-            // Some IOBluetooth implementations also populate foundDevices incrementally:
             [self recordClassicDevices:(self.curInq.foundDevices ?: @[])];
         }
     } @catch (NSException *ex) {
