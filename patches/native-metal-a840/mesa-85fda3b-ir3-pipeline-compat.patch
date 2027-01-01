@@ -1,0 +1,13 @@
+diff --git a/cpp/air-to-nir/src/ir3_pipeline.cpp b/cpp/air-to-nir/src/ir3_pipeline.cpp
+index 1b8aa61..e2c1daf 100644
+--- a/cpp/air-to-nir/src/ir3_pipeline.cpp
++++ b/cpp/air-to-nir/src/ir3_pipeline.cpp
+@@ -495,7 +495,7 @@ bool run_frontend_nir_passes(nir_shader *nir, std::string &budget_err) {
+     mark_readonly_global_loads(nir);
+     nir_lower_global_vars_to_local(nir);
+     nir_opt_deref(nir);
+-    nir_lower_small_const_arrays(nir, 16);
++    // Omitted: nir_lower_small_const_arrays is not in pinned upstream Mesa 85fda3b (matches NativeMetal main).
+     nir_opt_find_array_copies(nir);
+     nir_opt_copy_prop_vars(nir);
+     nir_opt_dead_write_vars(nir);
