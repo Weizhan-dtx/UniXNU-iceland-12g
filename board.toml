@@ -99,9 +99,19 @@ OPD2513_WDT_SELFTEST = "1"
 sleep-disabled = 1
 vmm-present = 1
 "kern.maxvnodes" = 78848
+insecure_hpr = 1
+"fp-identity-scrambler-version" = 2
 
 [adt.chosen.u32]
 kernel-ctrr-to-be-enabled = 0
+
+# kern_csr.c: csr_config is the CSR_ALLOW_* permission bitmask (1 = allowed); 0x1FFF (CSR_VALID_FLAGS) lifts all SIP checks.
+# Type widths are strict in XNU csr_bootstrap (u64 for lp-sip0, u32 for lp-sip1; wrong width panics).
+[adt.chosen.asmb.u64]
+"lp-sip0" = 8191
+
+[adt.chosen.asmb.u32]
+"lp-sip1" = 1
 
 [payload]
 # 12GB unit high DDR window: 0x8c0000000 + 0x240000000 (9 GiB) up to physical top 0xb00000000.
