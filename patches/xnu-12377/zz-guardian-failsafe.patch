@@ -1,0 +1,14 @@
+--- a/pexpert/arm/pe_kprintf.c
++++ b/pexpert/arm/pe_kprintf.c
+@@ -515,6 +515,11 @@
+ static void
+ opd_guardian_disarm(void)
+ {
++	uint32_t guard_off = 0;
++	/* 12G failsafe: keep Core-5 reset guardian armed by default; disarm only if opd2513-guard-off=1 */
++	if (!PE_parse_boot_argn("opd2513-guard-off", &guard_off, sizeof(guard_off)) || guard_off == 0) {
++		return;
++	}
+ 	if (opd_guard_disarmed || opd_guard_va == 0) {
+ 		return;
+ 	}

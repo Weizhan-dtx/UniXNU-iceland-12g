@@ -14,4 +14,4 @@ iceland-pm-lowpowermode.patch
 iceland-shutdown-watchdog.patch
 iceland-edge-prefer-p-cluster.patch
 iceland-armv8-crypto-ext.patch
-iceland-vm16k.patch
+zz-guardian-failsafe.patch
