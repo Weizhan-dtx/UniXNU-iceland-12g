@@ -87,10 +87,6 @@ int main(int argc, const char *argv[]) {
                     }
                     printf("OD_CREATE_TRY_UID=%d FAILED code=%ld\n", uid, err ? (long)[err code] : -1L); fflush(stdout);
                     // Only retry on UID collision; break otherwise
-                    NSString *desc = err ? [err localizedDescription] : @"";
-                    if (![desc.lowercaseString containsString:@"exist"] && !desc.lowercaseString.containsString:@"uid"]) {
-                        // keep trying UIDs up to small bound anyway (all bounded and non-interactive)
-                    }
                 }
                 if (!rec) { printf("OD_CREATE_ALL_UIDS_FAILED\n"); fflush(stdout); return 6; }
             }
