@@ -1,67 +1,4 @@
 name: Official c98200f 12G Baseline
-true:
-  workflow_dispatch:
-    inputs:
-      xcode:
-        description: Xcode version on macos-26 (/Applications/Xcode_<version>.app)
-        required: true
-        default: '26.6'
-        type: string
-      core_ref:
-        description: UniXNU core commit (verified with the 185-patch series of this branch)
-        required: true
-        default: bd69c18a676cbd106c6b0ec2ca0903cbbac884a1
-        type: string
-      sheng_ref:
-        description: UniXNU-sheng commit supplying Ath12kWifi / ShengHidInput / QcaBluetooth / QcomDwc3 / QcomIris
-        required: true
-        default: d08f67e108e3a123ad42b42c308fbc417da20951
-        type: string
-      uefi_ref:
-        description: UniXNU/uefi-iceland baseline commit (patches/uefi/uefi-iceland-12gb.patch is applied on top)
-        required: true
-        default: afbb34fc538b63ded6b767e644f800c55313e854
-        type: string
-      firmware_release_tag:
-        description: Tag of the Release that carries opd2513-firmware.tar.gz
-        required: false
-        default: firmware-v1
-        type: string
-      firmware_repo:
-        description: owner/name of repo holding the firmware Release (empty = this repo; can point to a PRIVATE repo for free public-repo Actions)
-        required: false
-        default: ''
-        type: string
-      firmware_url:
-        description: Direct HTTPS URL of opd2513-firmware.tar.gz (overrides firmware_release_tag; masked in logs)
-        required: false
-        default: ''
-        type: string
-      data_seed_url:
-        description: Optional URL of a preserved data.dbr seed from an earlier installation (keeps persistent Data)
-        required: false
-        default: ''
-        type: string
-      unique_chip_id:
-        description: Platform seed (u64 hex). Overridden by UNIXNU_UNIQUE_CHIP_ID secret when set.
-        required: true
-        default: '00000001'
-        type: string
-      allow_fw_mismatch:
-        description: Accept different gen80200 GPU firmware SHA-256 values (sets ICELAND_ALLOW_FW_MISMATCH=1; pins are from OPD2513_11.C.18)
-        required: true
-        type: boolean
-        default: false
-      build_userdata:
-        description: Also build SHNGROOT userdata-root.img (large download; uploaded zstd-compressed in 4 GiB parts)
-        required: true
-        type: boolean
-        default: false
-      preflight_only:
-        description: Only run unixnu fetch and release --check (no firmware, IPSW or kernel build needed)
-        required: true
-        type: boolean
-        default: false
 permissions:
   contents: write
 concurrency:
@@ -770,3 +707,66 @@ jobs:
         tag="official-12g-${GITHUB_RUN_NUMBER}"
         gh release create "$tag" "$IMG" "$RUNNER_TEMP/embedded-boot/injection-report.json" --repo "$GITHUB_REPOSITORY" --title "Official c98200f 12G baseline ($tag)" --notes "Pure official c98200f + 12GB/256GB memory-table and UFS LBA. core_ref=$CORE_REF_IN sha256=$sha"
         echo "RELEASE_TAG=$tag SHA256=$sha" >> "$GITHUB_STEP_SUMMARY"
+'on':
+  workflow_dispatch:
+    inputs:
+      xcode:
+        description: Xcode version on macos-26 (/Applications/Xcode_<version>.app)
+        required: true
+        default: '26.6'
+        type: string
+      core_ref:
+        description: UniXNU core commit (verified with the 185-patch series of this branch)
+        required: true
+        default: bd69c18a676cbd106c6b0ec2ca0903cbbac884a1
+        type: string
+      sheng_ref:
+        description: UniXNU-sheng commit supplying Ath12kWifi / ShengHidInput / QcaBluetooth / QcomDwc3 / QcomIris
+        required: true
+        default: d08f67e108e3a123ad42b42c308fbc417da20951
+        type: string
+      uefi_ref:
+        description: UniXNU/uefi-iceland baseline commit (patches/uefi/uefi-iceland-12gb.patch is applied on top)
+        required: true
+        default: afbb34fc538b63ded6b767e644f800c55313e854
+        type: string
+      firmware_release_tag:
+        description: Tag of the Release that carries opd2513-firmware.tar.gz
+        required: false
+        default: firmware-v1
+        type: string
+      firmware_repo:
+        description: owner/name of repo holding the firmware Release (empty = this repo; can point to a PRIVATE repo for free public-repo Actions)
+        required: false
+        default: ''
+        type: string
+      firmware_url:
+        description: Direct HTTPS URL of opd2513-firmware.tar.gz (overrides firmware_release_tag; masked in logs)
+        required: false
+        default: ''
+        type: string
+      data_seed_url:
+        description: Optional URL of a preserved data.dbr seed from an earlier installation (keeps persistent Data)
+        required: false
+        default: ''
+        type: string
+      unique_chip_id:
+        description: Platform seed (u64 hex). Overridden by UNIXNU_UNIQUE_CHIP_ID secret when set.
+        required: true
+        default: '00000001'
+        type: string
+      allow_fw_mismatch:
+        description: Accept different gen80200 GPU firmware SHA-256 values (sets ICELAND_ALLOW_FW_MISMATCH=1; pins are from OPD2513_11.C.18)
+        required: true
+        type: boolean
+        default: false
+      build_userdata:
+        description: Also build SHNGROOT userdata-root.img (large download; uploaded zstd-compressed in 4 GiB parts)
+        required: true
+        type: boolean
+        default: false
+      preflight_only:
+        description: Only run unixnu fetch and release --check (no firmware, IPSW or kernel build needed)
+        required: true
+        type: boolean
+        default: false
