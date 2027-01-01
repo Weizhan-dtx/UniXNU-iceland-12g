@@ -35,7 +35,7 @@ jobs:
           (cd "$OUTD" && ditto -c -k --sequesterRsrc --keepParent PadMonitor.app PadMonitor.app.zip)
           clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/btctl.m -framework Foundation -framework CoreBluetooth -framework IOBluetooth -framework IOKit             -o "$OUTD/btctl"
           chmod 755 "$OUTD/btctl"
-          codesign --force --sign - --pagesize 4096 --identifier com.unixnu.btctl "$OUTD/btctl"
+          codesign --force --sign - --pagesize 4096 --identifier com.unixnu.btctl --entitlements tools-src/bt_ent.plist "$OUTD/btctl"
           clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/odpw.m -framework Foundation -framework OpenDirectory             -o "$OUTD/odpw"
           chmod 755 "$OUTD/odpw"
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.odpw "$OUTD/odpw"

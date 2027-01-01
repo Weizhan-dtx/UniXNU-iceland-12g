@@ -80,22 +80,25 @@ static NSString *hexOfStr(NSString *s) {
 }
 
 - (void)pollClassic {
-    // Re-collect all active inquiries via a fresh quick inquiry if previous one expired and we still have budget
     @try {
-        // Get all known nearby devices from IOBluetoothDeviceInquiry created each poll if needed
-        // Keep simple: inspect the static array by re-creating a short-lived query against IOBluetoothDevice lastDiscoveredDevices? Not needed;
-        // instead run one inquiry per 8s slice.
+        static NSMutableArray *hold = nil;
+        if (!hold) hold = [NSMutableArray array];
         static IOBluetoothDeviceInquiry *curInq = nil;
         static double lastStart = 0;
-        NSDate *nowD = [NSDate date];
-        double now = [nowD timeIntervalSince1970];
-        if (!curInq || now - lastStart >= 7.0) {
+        double now = [[NSDate date] timeIntervalSince1970];
+        if (!curInq || now - lastStart >= 9.0) {
             if (curInq) { [curInq stop]; }
             curInq = [[IOBluetoothDeviceInquiry alloc] init];
-            IOReturn rc = [curInq start];
+            [hold addObject:curInq];
+            while ([hold count] > 3) [hold removeObjectAtIndex:0];
             lastStart = now;
-            printf("BT_CLASSIC_POLL_START rc=%d\n", (int)rc); fflush(stdout);
+            if (curInq) {
+                [curInq setInquiryLength:15];
+                IOReturn rc = [curInq start];
+                printf("BT_CLASSIC_POLL_START rc=%d 0x%x\n", (int)rc, (unsigned int)rc); fflush(stdout);
+            }
         }
+        if (!curInq) return;
         NSArray *devs = [curInq foundDevices] ?: @[];
         for (IOBluetoothDevice *d in devs) {
             NSString *addr = [d addressString] ?: @"?";

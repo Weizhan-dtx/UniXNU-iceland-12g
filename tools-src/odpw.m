@@ -66,6 +66,19 @@ int main(int argc, const char *argv[]) {
             return vok ? 0 : 5;
         }
 
+        if ([action isEqualToString:@"setpwattr"]) {
+            ODRecord *rec = findRec(node, usersType, user);
+            if (!rec) { printErr(@"OD_REC_MISSING", nil); return 4; }
+            err = nil;
+            BOOL ok = [rec setValue:pass forAttribute:@"dsAttrTypeStandard:Password" error:&err];
+            printf("OD_SETPW_ATTR_RC=%d\n", ok ? 1 : 0); fflush(stdout);
+            if (!ok) printErr(@"OD_SETPW_ATTR_ERR", err);
+            err = nil;
+            BOOL vok = [rec verifyPassword:pass error:&err];
+            printf("OD_SETPW_ATTR_VERIFY=%d\n", vok ? 1 : 0); fflush(stdout);
+            return vok ? 0 : 7;
+        }
+
         if ([action isEqualToString:@"create"]) {
             ODRecord *rec = findRec(node, usersType, user);
             if (rec) {
