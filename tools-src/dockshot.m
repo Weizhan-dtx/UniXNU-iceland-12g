@@ -6,6 +6,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <ImageIO/ImageIO.h>
 #import <CoreAudio/CoreAudio.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <dlfcn.h>
 
 #include <sys/wait.h>
@@ -114,6 +115,63 @@ int main(int argc, const char **argv) {
             return (st == noErr) ? 0 : 1;
         }
         if ([mode isEqualToString:@"extract_gpu"]) { if (argc < 4) return 2; return extractGpuBundle(arg, [NSString stringWithUTF8String:argv[3]]); }
+        if ([mode isEqualToString:@"sethz"]) {
+            uint32_t hz = (uint32_t)[arg intValue];
+            if (hz != 60u && hz != 90u && hz != 120u && hz != 144u) { printf("SETHZ_BAD_HZ=%u\n", hz); return 2; }
+            void *ioh = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
+            typedef CFMutableDictionaryRef (*MatchFn)(const char *);
+            typedef uint32_t (*GetSvcFn)(uint32_t, CFMutableDictionaryRef);
+            typedef int32_t (*SetPropsFn)(uint32_t, CFTypeRef);
+            MatchFn matchFn = ioh ? (MatchFn)dlsym(ioh, "IOServiceMatching") : NULL;
+            GetSvcFn getSvcFn = ioh ? (GetSvcFn)dlsym(ioh, "IOServiceGetMatchingService") : NULL;
+            SetPropsFn setPropsFn = ioh ? (SetPropsFn)dlsym(ioh, "IORegistryEntrySetCFProperties") : NULL;
+            if (!matchFn || !getSvcFn || !setPropsFn) { printf("SETHZ_SYMS_FAIL\n"); return 1; }
+            uint32_t svc = getSvcFn(0, matchFn("AppleARMBacklight"));
+            if (!svc) { printf("SETHZ_NO_SVC\n"); return 3; }
+            NSDictionary *req = @{@"dpu-dfps-set": [NSNumber numberWithUnsignedInt:hz]};
+            int32_t rc = setPropsFn(svc, (__bridge CFTypeRef)req);
+            printf("SETHZ_SET_HZ=%u rc=%d\n", hz, (int)rc);
+            fflush(stdout);
+            return (rc == 0) ? 0 : 4;
+        }
+        if ([mode isEqualToString:@"sckshot"]) {
+            __block CGImageRef captured = NULL;
+            __block BOOL doneFlag = NO;
+            __block NSString *errMsg = @"timeout";
+            [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent * _Nullable content, NSError * _Nullable error) {
+                if (error || !content || content.displays.count == 0) {
+                    errMsg = error ? [error description] : @"no display";
+                    doneFlag = YES;
+                    return;
+                }
+                SCDisplay *disp = content.displays.firstObject;
+                SCContentFilter *filt = [[SCContentFilter alloc] initWithDisplay:disp excludingWindows:@[]];
+                SCStreamConfiguration *cfg = [[SCStreamConfiguration alloc] init];
+                CGFloat scale = filt.pointPixelScale;
+                if (scale < 1.0) scale = 2.0;
+                cfg.width = (size_t)(filt.contentRect.size.width * scale);
+                cfg.height = (size_t)(filt.contentRect.size.height * scale);
+                [SCScreenshotManager captureImageWithFilter:filt configuration:cfg completionHandler:^(CGImageRef _Nullable image, NSError * _Nullable error2) {
+                    if (image) { CGImageRetain(image); captured = image; }
+                    else errMsg = error2 ? [error2 description] : @"capture nil";
+                    doneFlag = YES;
+                }];
+            }];
+            NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:15.0];
+            while (!doneFlag && [[NSDate date] compare:deadline] == NSOrderedAscending) {
+                [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+            }
+            if (!captured) { printf("SCK_SHOT_FAIL %s\n", [errMsg UTF8String] ?: "unknown"); fflush(stdout); return 1; }
+            NSURL *u = [NSURL fileURLWithPath:arg];
+            CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)u, CFSTR("public.png"), 1, NULL);
+            if (!dest) { CGImageRelease(captured); printf("SCK_DEST_FAIL\n"); return 2; }
+            CGImageDestinationAddImage(dest, captured, NULL);
+            BOOL ok = CGImageDestinationFinalize(dest);
+            size_t iw = (size_t)CGImageGetWidth(captured), ih = (size_t)CGImageGetHeight(captured);
+            CFRelease(dest); CGImageRelease(captured);
+            printf("SCK_SHOT_OK=%d size=%zux%zu\n", ok ? 1 : 0, iw, ih);
+            return ok ? 0 : 3;
+        }
         if ([mode isEqualToString:@"dfps"]) {
             void *ioh = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
             if (!ioh) { printf("DFPS_IOKIT_DLOPEN_FAIL\n"); return 1; }
