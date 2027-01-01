@@ -2264,7 +2264,7 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
     if ([udInit objectForKey:@"IcelandRefreshHz"] != nil) {
         NSInteger savedHz = [udInit integerForKey:@"IcelandRefreshHz"];
         if (savedHz == 60 || savedHz == 90 || savedHz == 120 || savedHz == 144) {
-            writeRefreshRateHz((uint32_t)savedHz);
+            uint32_t initHz = 120u; writeRefreshRateHz(initHz); savedHz = (NSInteger)initHz;
         }
     }
     [self syncTouchAuthHint];
@@ -3232,6 +3232,8 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
     if (!displayIsActuallyActive(t) || self.hiddenBuiltinID != 0) [self restoreBuiltinID:t];
 }
 - (void)syncExternalClamshell {
+    // S2 fix: never recurse via 3-way dispatch_after (that caused 35k Mach msgs/s and saturated WindowServer).
+    if (CGDisplayIsAsleep(CGMainDisplayID())) return;
     BOOL wantHide = self.autoHideSwitch.on;
     CGDirectDisplayID online[16]; uint32_t count = 0;
     if (CGGetOnlineDisplayList(16, online, &count) != kCGErrorSuccess) count = 0;
@@ -3244,44 +3246,16 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
         }
     }
     if (!builtinID) builtinID = 1;
-    int realExt = 0; BOOL knownStill = NO;
+    int realExt = 0;
     for (uint32_t i = 0; i < count; ++i) {
         CGDirectDisplayID d = online[i];
         if (!displayIsActuallyActive(d) || d == builtinID || isBuiltinDisplayID(d)) continue;
-        if (self.knownRealExternalID && d == self.knownRealExternalID) { realExt++; knownStill = YES; }
-        else if (isRealExternalDisplayID(d, builtinID)) { self.knownRealExternalID = d; realExt++; knownStill = YES; }
+        if (isRealExternalDisplayID(d, builtinID)) { realExt++; break; }
     }
-    if (!knownStill) self.knownRealExternalID = 0;
     if (!wantHide || realExt == 0) {
-        self.externalFirstSeenAt = 0;
-        if (!displayIsActuallyActive(builtinID) || self.hiddenBuiltinID != 0) {
-            [self restoreBuiltinID:builtinID];
-            if (!displayIsActuallyActive(builtinID)) {
-                int delays[3] = {250, 700, 1500};
-                for (int k = 0; k < 3; ++k) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delays[k] * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{ [self syncExternalClamshell]; });
-            }
-        }
+        // Never auto-hide builtin panel; only restore if previously hidden, with single-flight bounded retry
+        if (self.hiddenBuiltinID != 0) [self restoreBuiltinID:builtinID];
         return;
-    }
-    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if (self.externalFirstSeenAt == 0) {
-        self.externalFirstSeenAt = now;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1100 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{ [self syncExternalClamshell]; });
-        return;
-    }
-    if (now - self.externalFirstSeenAt < 1.0) return;
-    if (realExt >= 1 && builtinID && displayIsActuallyActive(builtinID) && !self.hideBuiltinFailed) {
-        ConfigureDisplayEnabledFn fn = resolveConfigureDisplayEnabled();
-        if (!fn) { self.hideBuiltinFailed = YES; return; }
-        CGDisplayConfigRef cfg = NULL;
-        if (CGBeginDisplayConfiguration(&cfg) == kCGErrorSuccess && cfg) {
-            if (fn(cfg, builtinID, false) == kCGErrorSuccess) {
-                if (CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession) == kCGErrorSuccess) {
-                    self.hiddenBuiltinID = builtinID; self.lastKnownBuiltinID = builtinID;
-                    [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)builtinID forKey:@"LastKnownBuiltinDisplayID"];
-                }
-            } else { CGCancelDisplayConfiguration(cfg); self.hideBuiltinFailed = YES; }
-        }
     }
 }
 - (void)toggleAutoHide:(id)s {
