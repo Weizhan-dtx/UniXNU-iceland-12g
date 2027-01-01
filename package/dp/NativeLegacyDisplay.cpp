@@ -2867,6 +2867,18 @@ public:
     }
 #endif
     bool validateSwap(const OriginalLegacySwapRequest *request) override {
+        // Playbook S4/S6 input/swap transient CPU boost: 40ms throttled iceland_input_boost on real display updates.
+        // Pure governor hint; never alters request fields, layer counts, or swap acceptance logic.
+        if (request) {
+            extern "C" void iceland_input_boost(uint32_t ms) __attribute__((weak_import));
+            static uint64_t sLastSwapBoostAbs = 0, sBoostTicks40ms = 0;
+            if (!sBoostTicks40ms) nanoseconds_to_absolutetime(40000000ull, &sBoostTicks40ms);
+            const uint64_t nowAbs = mach_absolute_time();
+            if (nowAbs - sLastSwapBoostAbs >= sBoostTicks40ms) {
+                sLastSwapBoostAbs = nowAbs;
+                if (&iceland_input_boost) iceland_input_boost(220u);
+            }
+        }
         // Qualified original request fields are packed; use memcpy for each
         // access. Accept only one full-frame, untransformed, nonplanar BGRA
         // surface with real original backing memory. No generic capability

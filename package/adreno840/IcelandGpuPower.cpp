@@ -933,10 +933,10 @@ static void gpuDcvsThread(void *, wait_result_t) {
     __atomic_store_n(&gDcvsBootEndTicks, mach_absolute_time() + bootBwTicks, __ATOMIC_RELEASE);
     const uint32_t standbyLvl = (topMax >= 5u) ? 5u : topMax;       // L5 = 342 MHz gentle wake standby
     const uint32_t uiLpmFloorLvl = (topMax >= 5u) ? 5u : topMax;    // L5 = 342 MHz low-power PowerSave touch/UI floor
-    const uint32_t uiFloorLvl = (topMax >= 12u) ? 12u : topMax;     // L12 = 646 MHz Balanced ceiling (<=~8W board)
+    const uint32_t uiFloorLvl = topMax;                             // Playbook S5: don't clamp UI ceiling to L12(646MHz); thermalTop still protects
     const uint32_t lpmCapLvl = (topMax >= 8u) ? 8u : topMax;        // L8 = 461 MHz PowerSave ceiling (~4-5.5W board)
     const uint32_t perfCapLvl = (topMax >= 16u) ? 16u : topMax;     // L16 = 967 MHz Performance ceiling (controlled)
-    const uint32_t uiBalFloorLvl = (topMax >= 10u) ? 10u : topMax;  // L10 = 539 MHz Balanced cool 144Hz UI floor
+    const uint32_t uiBalFloorLvl = (topMax >= 16u) ? 16u : topMax;  // Playbook S5: Balanced UI floor = L16 (~967MHz) so first-frame Liquid Glass renders fast
     const uint32_t uiPerfFloorLvl = (topMax >= 14u) ? 14u : topMax; // L14 = 826 MHz Performance UI floor
     const uint32_t uiDragFloorLvl = (topMax >= 18u) ? 18u : topMax; // L18 = 1200 MHz Extreme UI floor (unchanged)
     (void)uiDragFloorLvl;
@@ -956,7 +956,7 @@ static void gpuDcvsThread(void *, wait_result_t) {
           ihf_gpu_levels[minLevel].khz / 1000, ihf_gpu_levels[topMax].khz / 1000, ihf_gpu_levels[cur].khz / 1000);
     uint64_t gentleWakeTicks = 0, uiBurstTicks = 0, gpuHotHoldTicks = 0, bootCapTicks = 0, wakeCapTicks = 0;
     nanoseconds_to_absolutetime(48ull * NSEC_PER_MSEC, &gentleWakeTicks);
-    nanoseconds_to_absolutetime(500ull * NSEC_PER_MSEC, &uiBurstTicks);
+    nanoseconds_to_absolutetime(350ull * NSEC_PER_MSEC, &uiBurstTicks);
     nanoseconds_to_absolutetime(800ull * NSEC_PER_MSEC, &gpuHotHoldTicks);
     nanoseconds_to_absolutetime(30ull * NSEC_PER_SEC, &bootCapTicks);
     nanoseconds_to_absolutetime(10ull * NSEC_PER_SEC, &wakeCapTicks);
@@ -1071,22 +1071,21 @@ static void gpuDcvsThread(void *, wait_result_t) {
                 lastFrameT = t;
                 frameStreak = 1u;
                 wakeUntil = t + gentleWakeTicks;
+                uiBurstUntil = t + uiBurstTicks; // S5: first submitted frame after idle also boosts immediately
             } else {
                 absolutetime_to_nanoseconds(t - lastFrameT, &sinceSubmit);
                 if (sinceSubmit >= 6ull * NSEC_PER_MSEC) {
-                    // Distinct frame or compute tick (>=6 ms apart): single 1 Hz UI frames often submit
-                    // 2-4 CBs within 1-3 ms; ignore sub-6 ms intra-frame CBs so 1 Hz redraws never pin 1200 MHz.
-                    if (sinceSubmit <= 120ull * NSEC_PER_MSEC) {
+                    // Distinct frame tick (>=6 ms apart): ignore sub-6 ms intra-frame CBs so 1 Hz redraws don't spam boost.
+                    if (sinceSubmit <= 250ull * NSEC_PER_MSEC) {
                         if (frameStreak < 16u) ++frameStreak;
                     } else {
                         frameStreak = 1u;
                     }
                     lastFrameT = t;
-                    if (frameStreak >= 3u) {
-                        uiBurstUntil = t + uiBurstTicks;
-                    } else {
-                        wakeUntil = t + gentleWakeTicks;
-                    }
+                    // Playbook S5 ("new submission jumps to ResumeKhz immediately"): ANY real new frame enters UI burst
+                    // immediately instead of waiting for frameStreak >= 3 (which trapped 1-2 frame settings transitions at 342 MHz).
+                    uiBurstUntil = t + uiBurstTicks;
+                    wakeUntil = t + gentleWakeTicks;
                 }
             }
             lastSubmitted = submitted;
@@ -1266,9 +1265,9 @@ static void gpuDcvsThread(void *, wait_result_t) {
                 if (smoothBusy >= 55u || cpuMaxUtil >= 68u) minBw = 4u;
                 else if (uiActive) minBw = 3u;
             } else {
-                // Balanced UI/animation needs LPDDR5X BW7~BW8 for 3392x2400 Liquid Glass blur; relax to BW3 only at true idle.
-                if (smoothBusy >= 45u || cur >= 12u) minBw = 8u;
-                else if (uiActive || smoothBusy >= 22u) minBw = 7u;
+                // Balanced UI/animation needs LPDDR5X BW8+ for 3392x2400 Liquid Glass blur; relax to BW3 only at true idle.
+                if (smoothBusy >= 45u || cur >= 12u) minBw = 10u;
+                else if (uiActive || smoothBusy >= 22u) minBw = 8u;
                 else minBw = 3u;
             }
         }
