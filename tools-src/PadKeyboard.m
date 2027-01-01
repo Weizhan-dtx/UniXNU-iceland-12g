@@ -224,7 +224,7 @@ static const CGFloat kMargin = 12.0;
             CFIndex n = CFArrayGetCount(list);
             for (CFIndex i = 0; i < n; ++i) {
                 TISInputSourceRef s = (TISInputSourceRef)CFArrayGetValueAtIndex(list, i);
-                CFStringRef bid = (CFStringRef)TISGetInputSourceProperty(s, kTISPropertyInputSourceBundleID);
+                CFStringRef bid = (CFStringRef)TISGetInputSourceProperty(s, kTISPropertyBundleID);
                 if (bid && [(__bridge NSString *)bid containsString:@"SCIM"]) {
                     TISSelectInputSource(s);
                     CFRelease(list);
@@ -300,11 +300,11 @@ static const CGFloat kMargin = 12.0;
         r0 = @[@"1",@"2",@"3",@"4",@"5",@"6",@"7",@"8",@"9",@"0",@"-",@"="];
         r1 = @[@"@",@"#",@"$",@"%",@"^",@"&",@"*",@"(",@")",@"-",@"_"];
         r2 = @[@"!",@"~",@"`",@"'",@"\"",@";",@":",@"\\",@"|",@"?"];
-        r3 = @[@"[",@"]",@"{",@"}","<",@">",@"/",@".",@",",@"+"];
+        r3 = @[@"[",@"]",@"{",@"}",@"<",@">",@"/",@".",@",",@"+"];
     } else {
         r0 = @[@"1",@"2",@"3",@"4",@"5",@"6",@"7",@"8",@"9",@"0",@"(",@")"];
         r1 = @[@"!",@"@",@"#",@"$",@"%",@"^",@"&",@"*",@"-",@"_"];
-        r2 = @[@"+",@"=",@"~",@"`",@"\\",@"|",@"{",@"}","[",@"]"];
+        r2 = @[@"+",@"=",@"~",@"`",@"\\",@"|",@"{",@"}",@"[",@"]"];
         r3 = @[@"<",@">",@"?",@":",@";",@"'",@"\"",@",",@".",@"/"];
     }
 
@@ -597,6 +597,11 @@ static const CGFloat kMargin = 12.0;
 
     [self buildPanel];
     [self.panel orderOut:nil];
+    printf("KB_LAUNCHED ax_trusted_init=%d\n", AXIsProcessTrusted() ? 1 : 0); fflush(stdout);
+    [NSTimer scheduledTimerWithTimeInterval:5.0 repeats:NO block:^(NSTimer *t) {
+        (void)t;
+        printf("KB_AX_TRUSTED_5S=%d\n", AXIsProcessTrusted() ? 1 : 0); fflush(stdout);
+    }];
     self.focusTimer = [NSTimer scheduledTimerWithTimeInterval:0.6 target:self selector:@selector(checkFocusedField) userInfo:nil repeats:YES];
     if ([[[NSProcessInfo processInfo] arguments] containsObject:@"--show"]) {
         [self.panel orderFrontRegardless];
