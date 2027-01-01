@@ -31,7 +31,7 @@ jobs:
           chmod 755 "$OUTD/PadMonitor.app/Contents/MacOS/PadMonitor"
           codesign --force --sign - --identifier com.unixnu.padmonitor "$OUTD/PadMonitor.app"
           (cd "$OUTD" && ditto -c -k --sequesterRsrc --keepParent PadMonitor.app PadMonitor.app.zip)
-          clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/btctl.m -framework Foundation -framework CoreBluetooth             -o "$OUTD/btctl"
+          clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/btctl.m -framework Foundation -framework CoreBluetooth -framework IOBluetooth -framework IOKit             -o "$OUTD/btctl"
           chmod 755 "$OUTD/btctl"
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.btctl "$OUTD/btctl"
           python3 - <<'PY'
@@ -100,6 +100,26 @@ jobs:
                   Path(outd / 'supplicant.cdhash').write_text(cd + '\n')
                   print('SUP20=' + cd)
                   break
+          PY
+      - name: Build official ShengAudio.driver HAL plugin for macOS 27 (arm64e)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --no-tags --filter=blob:none --no-checkout https://github.com/UniXNU/UniXNU-sheng.git "$RUNNER_TEMP/sheng"
+          git -C "$RUNNER_TEMP/sheng" checkout --detach 1b09355ba2d2ddff138573d483cca2ad27b5903f
+          OUTD="$RUNNER_TEMP/utools"
+          python3 "$RUNNER_TEMP/sheng/scripts/build-sheng-audio-hal.py" "$OUTD/aud" arm64e-apple-macos27.0
+          ls -laR "$OUTD/aud/ShengAudio.driver"
+          cat "$OUTD/aud/trust.json"
+          (cd "$OUTD/aud" && ditto -c -k --sequesterRsrc --keepParent ShengAudio.driver "$OUTD/ShengAudio.driver.zip")
+          python3 - <<'PY'
+          import json, os, shutil
+          from pathlib import Path
+          outd = Path(os.environ['RUNNER_TEMP']) / 'utools'
+          t = json.loads((outd / 'aud/trust.json').read_text())['cdhash'].strip()
+          assert len(t) == 40
+          (outd / 'ShengAudio.cdhash').write_text(t + '\n')
+          print('SOUND_CD20=' + t)
           PY
       - name: Pack tools into one zip
         if: always()
