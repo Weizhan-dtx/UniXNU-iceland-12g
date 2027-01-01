@@ -1,0 +1,75 @@
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index 926121e..c5896fb 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -40231,6 +40231,24 @@ static void nm_v2_uncap_kick_prefetch_locked(id layerObj,
+ - (BOOL)nm_isSyntheticUncapDrawable;
+ @end
+ 
++// Release-safe replacement for @synchronized(self) in NMV2SyntheticDrawable.
++// Recursive mutex preserves @synchronized reentrancy semantics, uses only C pthread APIs
++// (no _objc_sync_* imports and no C++ exception personality imports), and is initialized once.
++static pthread_mutex_t sNMV2SyntheticDrawableLock;
++static pthread_once_t sNMV2SyntheticDrawableLockOnce = PTHREAD_ONCE_INIT;
++static void nm_v2_init_synthetic_drawable_lock(void) {
++    pthread_mutexattr_t attr;
++    if (pthread_mutexattr_init(&attr) == 0) {
++        pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
++        if (pthread_mutex_init(&sNMV2SyntheticDrawableLock, &attr) != 0) {
++            pthread_mutex_init(&sNMV2SyntheticDrawableLock, NULL);
++        }
++        pthread_mutexattr_destroy(&attr);
++    } else {
++        pthread_mutex_init(&sNMV2SyntheticDrawableLock, NULL);
++    }
++}
++
+ @implementation NMV2SyntheticDrawable
+ - (instancetype)initWithLayer:(id)layer texture:(id<MTLTexture>)texture drawableID:(NSUInteger)did {
+     self = [super init];
+@@ -40251,20 +40269,22 @@ static void nm_v2_uncap_kick_prefetch_locked(id layerObj,
+ - (void)addPresentedHandler:(MTLDrawablePresentedHandler)block {
+     if (!block) return;
+     BOOL already = NO;
+-    @synchronized(self) {
+-        if (_presented) {
+-            already = YES;
+-        } else {
+-            if (!_handlers) _handlers = [[NSMutableArray alloc] init];
+-            [_handlers addObject:[block copy]];
+-        }
++    pthread_once(&sNMV2SyntheticDrawableLockOnce, nm_v2_init_synthetic_drawable_lock);
++    pthread_mutex_lock(&sNMV2SyntheticDrawableLock);
++    if (_presented) {
++        already = YES;
++    } else {
++        if (!_handlers) _handlers = [[NSMutableArray alloc] init];
++        [_handlers addObject:[block copy]];
+     }
++    pthread_mutex_unlock(&sNMV2SyntheticDrawableLock);
+     if (already) block(self);
+ }
+ - (void)present {
+     NSArray<MTLDrawablePresentedHandler> *toRun = nil;
+-    @synchronized(self) {
+-        if (_presented) return;
++    pthread_once(&sNMV2SyntheticDrawableLockOnce, nm_v2_init_synthetic_drawable_lock);
++    pthread_mutex_lock(&sNMV2SyntheticDrawableLock);
++    if (!_presented) {
+         _presented = YES;
+         _presentedTime = nm_v2_uptime_sec();
+         if (_handlers.count > 0) {
+@@ -40272,8 +40292,11 @@ static void nm_v2_uncap_kick_prefetch_locked(id layerObj,
+             [_handlers removeAllObjects];
+         }
+     }
+-    for (MTLDrawablePresentedHandler h in toRun) {
+-        h(self);
++    pthread_mutex_unlock(&sNMV2SyntheticDrawableLock);
++    if (toRun) {
++        for (MTLDrawablePresentedHandler h in toRun) {
++            h(self);
++        }
+     }
+ }
+ - (void)presentAtTime:(CFTimeInterval)presentationTime {
