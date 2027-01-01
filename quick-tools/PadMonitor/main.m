@@ -2155,7 +2155,7 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
     startPointerHidObserver();
     self.lastExternalState = -1;
     self.hudPendingTarget = -1;
-    self.widgetPinned = [[NSUserDefaults standardUserDefaults] boolForKey:@"WidgetPinned"];
+    self.widgetPinned = [[NSUserDefaults standardUserDefaults] objectForKey:@"WidgetPinned"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"WidgetPinned"] : YES;
     NSNotificationCenter *wnc = [NSWorkspace sharedWorkspace].notificationCenter;
     [wnc addObserver:self selector:@selector(onWorkspaceAppChanged:) name:NSWorkspaceDidLaunchApplicationNotification object:nil];
     [wnc addObserver:self selector:@selector(onWorkspaceAppChanged:) name:NSWorkspaceDidTerminateApplicationNotification object:nil];
@@ -2258,6 +2258,7 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
         NSInteger savedMode = [udInit integerForKey:@"IcelandPerfMode"];
         if (savedMode >= 0 && savedMode <= 3) writePerfMode((uint32_t)savedMode);
     }
+    writeThermalUnlock(NO);
     if ([udInit objectForKey:@"IcelandRefreshHz"] != nil) {
         NSInteger savedHz = [udInit integerForKey:@"IcelandRefreshHz"];
         if (savedHz == 60 || savedHz == 90 || savedHz == 120 || savedHz == 144) {
@@ -2269,7 +2270,9 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
     [self refreshHardware];
     [self pollAudioStatus];
 
-    // Keep desktop clean on launch: only status bar item runs; user clicks it to open quick console card.
+    // Resident quick card on launch (user asked widget be 常驻, no auto-hide on outside click).
+    self.widgetPinned = YES;
+    [self showFloatingWidget];
     [self syncTimersForVisibility];
 }
 
@@ -2389,20 +2392,9 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
 }
 
 - (void)installWidgetOutsideMonitor {
+    // Resident quick console: clicking outside NEVER dismisses the widget.
+    // Only the × button, status bar item, or Dock icon toggles it.
     [self removeWidgetOutsideMonitor];
-    if (self.widgetPinned || !self.widgetPanel || !self.widgetPanel.isVisible) return;
-    __weak typeof(self) weakSelf = self;
-    self.widgetOutsideMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown)
-                                                                       handler:^(NSEvent *ev) {
-        (void)ev;
-        typeof(self) s = weakSelf;
-        if (!s || s.widgetPinned || !s.widgetPanel || !s.widgetPanel.isVisible) return;
-        NSPoint mouse = [NSEvent mouseLocation];
-        if (NSPointInRect(mouse, s.widgetPanel.frame)) return;
-        NSWindow *btnWin = s.statusItem.button.window;
-        if (btnWin && NSPointInRect(mouse, btnWin.frame)) return;
-        [s hideFloatingWidget];
-    }];
 }
 
 - (void)buildFloatingWidget {
@@ -2416,21 +2408,21 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
     panel.level = NSStatusWindowLevel;
     panel.opaque = NO;
     panel.backgroundColor = [NSColor clearColor];
-    panel.hasShadow = YES;
+    panel.hasShadow = NO;
     panel.movableByWindowBackground = YES;
     panel.releasedWhenClosed = NO;
     panel.delegate = self;
     panel.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary);
 
-    NSVisualEffectView *bg = [[NSVisualEffectView alloc] initWithFrame:frame];
-    bg.material = NSVisualEffectMaterialHUDWindow;
-    bg.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-    bg.state = NSVisualEffectStateActive;
+    // Solid dark rounded card (no NSVisualEffectView blur fog, no shadow rings on custom Metal driver).
+    NSView *bg = [[NSView alloc] initWithFrame:frame];
+    bg.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     bg.wantsLayer = YES;
+    bg.layer.backgroundColor = [NSColor colorWithSRGBRed:0.12 green:0.13 blue:0.16 alpha:1.0].CGColor;
     bg.layer.cornerRadius = 18.0;
     bg.layer.masksToBounds = YES;
     bg.layer.borderWidth = 1.0;
-    bg.layer.borderColor = [[NSColor whiteColor] colorWithAlphaComponent:0.18].CGColor;
+    bg.layer.borderColor = [[NSColor whiteColor] colorWithAlphaComponent:0.16].CGColor;
     panel.contentView = bg;
 
     // Header (y = 414..458)
@@ -2458,6 +2450,7 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
     // Card 1: Power & Battery (y = 322..406, h = 84)
     CGFloat cw = W - 24.0;
     NSView *cPwr = [self makeGlassCard:NSMakeRect(12, 322, cw, 84)];
+    if ([cPwr isKindOfClass:[NSBox class]]) [(NSBox *)cPwr setFillColor:[NSColor colorWithSRGBRed:0.18 green:0.19 blue:0.23 alpha:1.0]];
     [bg addSubview:cPwr];
     self.wPowerBig = [self makeLabel:@"0.00 W" font:[NSFont monospacedDigitSystemFontOfSize:26 weight:NSFontWeightBold] color:[NSColor labelColor] frame:NSMakeRect(12, 46, 150, 30)];
     [cPwr addSubview:self.wPowerBig];
@@ -2472,6 +2465,7 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
 
     // Card 2: CPU / GPU / RAM / Net Telemetry (y = 216..314, h = 98)
     NSView *cHw = [self makeGlassCard:NSMakeRect(12, 216, cw, 98)];
+    if ([cHw isKindOfClass:[NSBox class]]) [(NSBox *)cHw setFillColor:[NSColor colorWithSRGBRed:0.18 green:0.19 blue:0.23 alpha:1.0]];
     [bg addSubview:cHw];
     self.wCpuMLabel = [self makeLabel:@"中核 ----MHz --%" font:[NSFont monospacedDigitSystemFontOfSize:10.8 weight:NSFontWeightMedium] color:[NSColor labelColor] frame:NSMakeRect(12, 74, 148, 14)];
     [cHw addSubview:self.wCpuMLabel];
@@ -2504,6 +2498,7 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
 
     // Card 3: Controls (Mode, Hz, Brightness, Toggles) (y = 58..208, h = 150)
     NSView *cCtl = [self makeGlassCard:NSMakeRect(12, 58, cw, 150)];
+    if ([cCtl isKindOfClass:[NSBox class]]) [(NSBox *)cCtl setFillColor:[NSColor colorWithSRGBRed:0.18 green:0.19 blue:0.23 alpha:1.0]];
     [bg addSubview:cCtl];
     [cCtl addSubview:[self makeLabel:@"调度" font:[NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium] color:[NSColor secondaryLabelColor] frame:NSMakeRect(12, 118, 36, 16)]];
     self.wModeSelector = [[PadPillSelector alloc] initWithFrame:NSMakeRect(50, 112, cw - 62, 28) items:@[@"省电", @"均衡", @"性能", @"极致"]];
@@ -2668,6 +2663,7 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
 - (void)applyPerfModeIndex:(NSInteger)idx {
     if (idx < 0 || idx > 3) return;
     if (writePerfMode((uint32_t)idx)) {
+        writeThermalUnlock(NO);
         [[NSUserDefaults standardUserDefaults] setInteger:idx forKey:@"IcelandPerfMode"];
         uint32_t nhz = (idx == 0) ? 120u : 144u;
         writeRefreshRateHz(nhz);
@@ -2730,7 +2726,7 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
     (void)battPowerW; (void)maxCpuT;
     if (!self.widgetPanel || !self.widgetPanel.isVisible) return;
     NSString *sign = displayPowerW >= 0.05 ? @"+" : @"";
-    self.wHeaderSub.stringValue = [NSString stringWithFormat:@"SM8850P · %uHz%@", self.targetRefreshHz, self.widgetPinned ? @" · 已置顶" : @""];
+    self.wHeaderSub.stringValue = [NSString stringWithFormat:@"3392×2400 · %uHz%@", self.targetRefreshHz, self.widgetPinned ? @" · 常驻" : @""];
     self.wPowerBig.stringValue = [NSString stringWithFormat:@"%@%.2f W", sign, displayPowerW];
     self.wPowerBig.textColor = (t->svoocMode >= 2) ? [NSColor systemGreenColor] : (displayPowerW >= 0.5 ? [NSColor systemCyanColor] : [NSColor labelColor]);
     NSColor *pCol = [NSColor secondaryLabelColor];
@@ -3444,9 +3440,9 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
         self.perfModeSelector.selectedIndex = (NSInteger)t.perfMode;
         static NSString *const kModeDesc[4] = {
             @"调度模式：省电（续航优先 · 低温限频）",
-            @"调度模式：均衡（日常推荐 · 动态调频）",
-            @"调度模式：性能（高频响应 · 满血带宽）",
-            @"调度模式：极致（全核+GPU+带宽拉满 · 自动解锁温度墙）"
+            @"调度模式：均衡（日用推荐 · 瞬时冲高 · 低温稳频 · 144Hz）",
+            @"调度模式：性能（高频响应 · 144Hz · 智能温控）",
+            @"调度模式：极致（激进性能释放 · 144Hz · 保留安全温控）"
         };
         NSColor *mCol = (t.perfMode == 0u) ? [NSColor systemGreenColor]
                       : (t.perfMode == 1u) ? [NSColor labelColor]

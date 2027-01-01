@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include <sqlite3.h>
 #include <string.h>
 
 static NSData *hexData(NSString *hex) {
@@ -70,6 +71,179 @@ static NSString *firstStr(id v) {
     if ([v isKindOfClass:[NSString class]]) return v;
     return nil;
 }
+
+
+static NSString *firstExistingPath(NSArray *paths) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *p in paths) {
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:p isDirectory:&isDir]) return p;
+    }
+    return nil;
+}
+
+static void mergeWritePlist(NSString *path, NSDictionary *kv, mode_t mode, uid_t uid, gid_t gid) {
+    NSMutableDictionary *m = [readDict(path) mutableCopy];
+    [m addEntriesFromDictionary:kv];
+    writeInPlace(path, plistBin(m), mode, uid, gid);
+}
+
+static void writeCleanDock(void) {
+    NSArray *cands = @[
+        @[@"Safari", @[ @"/Applications/Safari.app", @"/System/Applications/Safari.app", @"/System/Cryptexes/App/System/Applications/Safari.app" ]],
+        @[@"信息", @[ @"/System/Applications/Messages.app", @"/Applications/Messages.app" ]],
+        @[@"邮件", @[ @"/System/Applications/Mail.app", @"/Applications/Mail.app" ]],
+        @[@"日历", @[ @"/System/Applications/Calendar.app", @"/Applications/Calendar.app" ]],
+        @[@"备忘录", @[ @"/System/Applications/Notes.app", @"/Applications/Notes.app" ]],
+        @[@"照片", @[ @"/System/Applications/Photos.app", @"/Applications/Photos.app" ]],
+        @[@"音乐", @[ @"/System/Applications/Music.app", @"/Applications/Music.app" ]],
+        @[@"App Store", @[ @"/System/Applications/App Store.app", @"/Applications/App Store.app" ]],
+        @[@"系统设置", @[ @"/System/Applications/System Settings.app", @"/Applications/System Settings.app" ]],
+        @[@"计算器", @[ @"/System/Applications/Calculator.app", @"/Applications/Calculator.app" ]],
+        @[@"控制台", @[ @"/Applications/PadMonitor.app" ]],
+    ];
+    NSMutableArray *tiles = [NSMutableArray array];
+    for (NSArray *c in cands) {
+        NSString *label = c[0];
+        NSString *p = firstExistingPath(c[1]);
+        if (!p) {
+            printf("CFGDock_SKIP_NOT_FOUND label=%s\n", [label UTF8String]); fflush(stdout);
+            continue;
+        }
+        NSString *urlStr = [[NSURL fileURLWithPath:p isDirectory:YES] absoluteString];
+        NSDictionary *tile = @{
+            @"tile-type": @"file-tile",
+            @"tile-data": @{
+                @"file-data": @{ @"_CFURLString": urlStr, @"_CFURLStringType": @15 },
+                @"file-label": label
+            }
+        };
+        [tiles addObject:tile];
+        printf("CFGDock_ADD label=%s url=%s\n", [label UTF8String], [urlStr UTF8String]); fflush(stdout);
+    }
+    NSDictionary *dock = @{
+        @"persistent-apps": tiles,
+        @"persistent-others": @[],
+        @"autohide": @NO,
+        @"tilesize": @50,
+        @"show-recents": @NO,
+        @"magnification": @NO,
+        @"launchanim": @NO,
+        @"minimize-to-application": @YES,
+        @"orientation": @"bottom",
+    };
+    writeInPlace(@"/Users/unixnu/Library/Preferences/com.apple.dock.plist", plistBin(dock), 0600, 501, 20);
+}
+
+static void writeHIToolbox(void) {
+    NSString *p = @"/Users/unixnu/Library/Preferences/com.apple.HIToolbox.plist";
+    NSMutableDictionary *m = [readDict(p) mutableCopy];
+    NSDictionary *abc = @{@"InputSourceKind": @"Keyboard Layout", @"KeyboardLayout ID": @252, @"KeyboardLayout Name": @"ABC"};
+    NSDictionary *pinyin = @{@"InputSourceKind": @"Input Mode", @"Bundle ID": @"com.apple.inputmethod.SCIM", @"Input Mode": @"com.apple.inputmethod.SCIM.ITABC"};
+    NSMutableArray *enabled = [[m[@"AppleEnabledInputSources"] isKindOfClass:[NSArray class]] ? m[@"AppleEnabledInputSources"] : @[] mutableCopy];
+    BOOL hasABC = NO, hasPy = NO;
+    for (id e in enabled) {
+        if (![e isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *d = e;
+        NSString *bn = d[@"Bundle ID"];
+        NSString *im = d[@"Input Mode"];
+        NSString *kn = d[@"KeyboardLayout Name"];
+        if ([bn isEqualToString:@"com.apple.inputmethod.SCIM"] || (im && [im containsString:@"ITABC"])) hasPy = YES;
+        if ([kn isEqualToString:@"ABC"] || [kn isEqualToString:@"U.S."]) hasABC = YES;
+    }
+    if (!hasABC) [enabled insertObject:abc atIndex:0];
+    if (!hasPy) [enabled addObject:pinyin];
+    m[@"AppleEnabledInputSources"] = enabled;
+    m[@"AppleSelectedInputSources"] = @[abc];
+    m[@"AppleCurrentKeyboardLayoutInputSourceID"] = @"com.apple.keylayout.ABC";
+    writeInPlace(p, plistBin(m), 0600, 501, 20);
+}
+
+static void tccInsert(sqlite3 *db, NSString *svc, NSString *client, int ctype, int *okCount) {
+    const char *sql = "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version) VALUES (?,?,?,2,3,1);";
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) return;
+    sqlite3_bind_text(st, 1, [svc UTF8String], -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, [client UTF8String], -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 3, ctype);
+    if (sqlite3_step(st) == SQLITE_DONE) (*okCount)++;
+    sqlite3_finalize(st);
+}
+
+static void writeTccGrants(void) {
+    NSArray *dbs = @[
+        @"/Library/Application Support/com.apple.TCC/TCC.db",
+        @"/Users/unixnu/Library/Application Support/com.apple.TCC/TCC.db",
+    ];
+    for (NSString *p in dbs) {
+        if (![[NSFileManager defaultManager] fileExistsAtPath:p]) continue;
+        chmod([p fileSystemRepresentation], 0644);
+        sqlite3 *db = NULL;
+        int rc = sqlite3_open_v2([p fileSystemRepresentation], &db, SQLITE_OPEN_READWRITE, NULL);
+        if (rc != SQLITE_OK) {
+            printf("CFGFIX_TCC_OPEN_FAIL %s rc=%d\n", [p UTF8String], rc); fflush(stdout);
+            if (db) sqlite3_close(db);
+            continue;
+        }
+        sqlite3_busy_timeout(db, 4000);
+        int okCount = 0;
+        for (NSString *svc in @[@"kTCCServiceBluetoothAlways", @"kTCCServiceBluetooth", @"kTCCServiceBluetoothPeripheral"]) {
+            for (NSString *c in @[@"com.unixnu.btctl", @"com.apple.systemsettings", @"com.apple.SystemSettings", @"com.apple.preferences.Bluetooth", @"com.apple.BluetoothSetupAssistant"]) {
+                tccInsert(db, svc, c, 0, &okCount);
+            }
+            for (NSString *c in @[@"/private/var/ngpu/bin/btctl", @"/System/Applications/System Settings.app", @"/System/Applications/System Settings.app/Contents/MacOS/System Settings"]) {
+                tccInsert(db, svc, c, 1, &okCount);
+            }
+        }
+        for (NSString *svc in @[@"kTCCServiceAccessibility", @"kTCCServiceListenEvent"]) {
+            for (NSString *c in @[@"com.unixnu.padkeyboard", @"com.unixnu.padmonitor"]) tccInsert(db, svc, c, 0, &okCount);
+            for (NSString *c in @[@"/Applications/PadKeyboard.app", @"/Applications/PadKeyboard.app/Contents/MacOS/PadKeyboard", @"/Applications/PadMonitor.app", @"/Applications/PadMonitor.app/Contents/MacOS/PadMonitor"]) {
+                tccInsert(db, svc, c, 1, &okCount);
+            }
+        }
+        printf("CFGFIX_TCC_DONE %s ok=%d\n", [p UTF8String], okCount); fflush(stdout);
+        sqlite3_close(db);
+    }
+}
+
+static void writeExtraPlists(void) {
+    NSDictionary *gd = @{
+        @"AppleLanguages": @[@"zh-Hans", @"en"],
+        @"AppleLocale": @"zh_CN",
+        @"AppleMeasurementUnits": @"Centimeters",
+        @"AppleMetricUnits": @YES,
+        @"NSAutomaticWindowAnimationsEnabled": @YES,
+        @"NSWindowResizeTime": @0.12,
+    };
+    mergeWritePlist(@"/Users/unixnu/Library/Preferences/.GlobalPreferences.plist", gd, 0600, 501, 20);
+    mergeWritePlist(@"/Library/Preferences/.GlobalPreferences.plist", gd, 0644, 0, 0);
+    mergeWritePlist(@"/var/root/Library/Preferences/.GlobalPreferences.plist", gd, 0644, 0, 0);
+
+    NSDictionary *ua = @{ @"reduceTransparency": @YES };
+    writeInPlace(@"/Users/unixnu/Library/Preferences/com.apple.universalaccess.plist", plistBin(ua), 0600, 501, 20);
+    mergeWritePlist(@"/Library/Preferences/com.apple.universalaccess.plist", ua, 0644, 0, 0);
+
+    NSDictionary *wm = @{ @"GloballyEnabled": @NO, @"StandardHideWidgets": @NO, @"StageManagerHideWidgets": @NO };
+    writeInPlace(@"/Users/unixnu/Library/Preferences/com.apple.WindowManager.plist", plistBin(wm), 0600, 501, 20);
+    mergeWritePlist(@"/Library/Preferences/com.apple.WindowManager.plist", wm, 0644, 0, 0);
+
+    NSDictionary *pmOld = readDict(@"/Users/unixnu/Library/Preferences/com.unixnu.padmonitor.plist");
+    NSMutableDictionary *pm = [pmOld mutableCopy];
+    pm[@"IcelandPerfMode"] = @1;
+    pm[@"IcelandRefreshHz"] = @144;
+    pm[@"CompactMenuBar"] = @YES;
+    pm[@"WidgetPinned"] = @YES;
+    pm[@"AutoPowerProfile"] = @NO;
+    pm[@"AutoHideCursorNoMouse"] = @YES;
+    [pm removeObjectForKey:@"WidgetPosX"];
+    [pm removeObjectForKey:@"WidgetPosY"];
+    writeInPlace(@"/Users/unixnu/Library/Preferences/com.unixnu.padmonitor.plist", plistBin(pm), 0600, 501, 20);
+
+    writeCleanDock();
+    writeHIToolbox();
+    writeTccGrants();
+}
+
 
 int main(void) {
     @autoreleasepool {
@@ -153,6 +327,7 @@ int main(void) {
         lw[@"lastUserName"] = @"unixnu";
         lw[@"RecentUsers"] = @[@"unixnu"];
         lw[@"SHOWFULLNAME"] = @NO;
+        lw[@"DesktopPicture"] = @"/Library/Desktop Pictures/Wallpaper.png";
         [lw removeObjectForKey:@"disableAutoLogin"];
         BOOL okLW = writeInPlace(lwPath, plistBin(lw), 0644, 0, 0);
 
@@ -191,6 +366,7 @@ int main(void) {
         writeInPlace(@"/Users/unixnu/.skipbuddy", [NSData data], 0644, 501, 20);
         writeInPlace(@"/Users/unixnu/.CFUserTextEncoding", [@"0x1F5:0x0:0x0\n" dataUsingEncoding:NSUTF8StringEncoding], 0644, 501, 20);
 
+        writeExtraPlists();
         printf("CFGFIX_ALL_DONE user=%d lw=%d kc=%d\n", okU?1:0, okLW?1:0, okK?1:0);
         fflush(stdout);
         return (okU && okLW && okK) ? 0 : 1;

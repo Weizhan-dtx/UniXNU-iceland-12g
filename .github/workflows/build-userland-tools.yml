@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           OUTD="$RUNNER_TEMP/utools"
-          mkdir -p "$OUTD/PadMonitor.app/Contents/MacOS" "$OUTD/PadMonitor.app/Contents/Resources"
+          mkdir -p "$OUTD/PadMonitor.app/Contents/MacOS" "$OUTD/PadMonitor.app/Contents/Resources" "$OUTD/PadKeyboard.app/Contents/MacOS" "$OUTD/PadKeyboard.app/Contents/Resources"
           cp quick-tools/PadMonitor/Info.plist "$OUTD/PadMonitor.app/Contents/Info.plist"
           clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             quick-tools/PadMonitor/main.m             -framework Cocoa -framework IOKit -framework CoreGraphics -framework CoreAudio -framework QuartzCore             -o "$OUTD/PadMonitor.app/Contents/MacOS/PadMonitor"
           chmod 755 "$OUTD/PadMonitor.app/Contents/MacOS/PadMonitor"
@@ -33,13 +33,19 @@ jobs:
           cp quick-tools/PadMonitor/AppIcon.icns "$OUTD/PadMonitor.app/Contents/Resources/AppIcon.icns"
           codesign --force --sign - --identifier com.unixnu.padmonitor "$OUTD/PadMonitor.app"
           (cd "$OUTD" && ditto -c -k --sequesterRsrc --keepParent PadMonitor.app PadMonitor.app.zip)
+          cp tools-src/PadKeyboard_Info.plist "$OUTD/PadKeyboard.app/Contents/Info.plist"
+          clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc tools-src/PadKeyboard.m -framework Cocoa -framework Carbon -framework CoreGraphics -framework ApplicationServices -o "$OUTD/PadKeyboard.app/Contents/MacOS/PadKeyboard"
+          chmod 755 "$OUTD/PadKeyboard.app/Contents/MacOS/PadKeyboard"
+          codesign --force --sign - --pagesize 4096 --identifier com.unixnu.padkeyboard --entitlements tools-src/kb_ent.plist "$OUTD/PadKeyboard.app"
+          codesign --verify --strict "$OUTD/PadKeyboard.app"
+          (cd "$OUTD" && ditto -c -k --sequesterRsrc --keepParent PadKeyboard.app PadKeyboard.app.zip)
           clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/btctl.m -framework Foundation -framework CoreBluetooth -framework IOBluetooth -framework IOKit             -o "$OUTD/btctl"
           chmod 755 "$OUTD/btctl"
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.btctl --entitlements tools-src/bt_ent.plist "$OUTD/btctl"
           clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/odpw.m -framework Foundation -framework OpenDirectory             -o "$OUTD/odpw"
           chmod 755 "$OUTD/odpw"
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.odpw "$OUTD/odpw"
-          clang -arch arm64 -mmacosx-version-min=15.0 -Os             tools-src/cfgfix.m -framework Foundation             -o "$OUTD/cfgfix"
+          clang -arch arm64 -mmacosx-version-min=15.0 -Os             tools-src/cfgfix.m -framework Foundation -lsqlite3             -o "$OUTD/cfgfix"
           chmod 755 "$OUTD/cfgfix"
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.cfgfix "$OUTD/cfgfix"
           python3 - <<'PY'
@@ -66,12 +72,14 @@ jobs:
                       return hashlib.sha256(blob).digest()[:20].hex()
               raise SystemExit('no CodeDirectory')
           (outd / 'PadMonitor.cdhash').write_text(cdhash20(outd / 'PadMonitor.app/Contents/MacOS/PadMonitor') + '\n')
+          (outd / 'PadKeyboard.cdhash').write_text(cdhash20(outd / 'PadKeyboard.app/Contents/MacOS/PadKeyboard') + '\n')
           (outd / 'btctl.cdhash').write_text(cdhash20(outd / 'btctl') + '\n')
           (outd / 'odpw.cdhash').write_text(cdhash20(outd / 'odpw') + '\n')
           (outd / 'cfgfix.cdhash').write_text(cdhash20(outd / 'cfgfix') + '\n')
           print('CFGFIX20=' + (outd / 'cfgfix.cdhash').read_text().strip())
           print('ODPW20=' + (outd / 'odpw.cdhash').read_text().strip())
           print('PM20=' + (outd / 'PadMonitor.cdhash').read_text().strip())
+          print('KB20=' + (outd / 'PadKeyboard.cdhash').read_text().strip())
           print('BT20=' + (outd / 'btctl.cdhash').read_text().strip())
           PY
       - name: Build official unixnu-wpa_supplicant (sheng backend, macOS)
