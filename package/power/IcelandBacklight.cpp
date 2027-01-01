@@ -582,7 +582,8 @@ public:
             if (val > 3u) val = 3u;
             __atomic_store_n(&iceland_perf_mode, val, __ATOMIC_RELEASE);
             if (iceland_dpu_dfps_set) (void)iceland_dpu_dfps_set((val == 0u) ? 120u : 144u);
-            const uint32_t tu = (val >= 3u) ? 1u : 0u;
+            // Extreme (3) must NOT auto-unlock thermal wall; only explicit thermal-unlock changes it.
+            const uint32_t tu = 0u;
             __atomic_store_n(&iceland_thermal_unlock, tu, __ATOMIC_RELEASE);
             setProperty("thermal-unlock-res", tu ? "1" : "0");
             char buf[4] = { (char)('0' + val), '\0', '\0', '\0' };

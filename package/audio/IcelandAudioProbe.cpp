@@ -1212,7 +1212,7 @@ void audioWorker(void *arg, wait_result_t) {
 
     // 4. Configure safe last-bank SMMU bypass for Audio SIDs (0x1001/0x1081/0x1041/0x1061), then wait for ADSP GLINK
     const bool smmuOk = configureAudioSmmuBypass();
-    for (unsigned w = 0; w < 300u && !__atomic_load_n(&a->adspUp, __ATOMIC_ACQUIRE); ++w) IOSleep(100);
+    for (unsigned w = 0; w < 900u && !__atomic_load_n(&a->adspUp, __ATOMIC_ACQUIRE); ++w) IOSleep(100);
     if (__atomic_load_n(&a->adspUp, __ATOMIC_ACQUIRE)) {
         if (dspReady(a)) {
             IOLog("iceland-audio: ADSP SPF READY! opening Primary-I2S0 speaker graph...\n");

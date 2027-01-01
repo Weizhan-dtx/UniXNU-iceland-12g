@@ -939,6 +939,7 @@ static void gpuDcvsThread(void *, wait_result_t) {
     const uint32_t uiBalFloorLvl = (topMax >= 10u) ? 10u : topMax;  // L10 = 539 MHz Balanced cool 144Hz UI floor
     const uint32_t uiPerfFloorLvl = (topMax >= 14u) ? 14u : topMax; // L14 = 826 MHz Performance UI floor
     const uint32_t uiDragFloorLvl = (topMax >= 18u) ? 18u : topMax; // L18 = 1200 MHz Extreme UI floor (unchanged)
+    (void)uiDragFloorLvl;
     const uint32_t start = topMax >= 3u ? 3u : 1u;
     uint32_t cur = minLevel > start ? minLevel : start;
     gDcvsLevel = cur;
@@ -962,6 +963,7 @@ static void gpuDcvsThread(void *, wait_result_t) {
     uint64_t lastBusy = gpuDcvsBusyTicks(), lastT = mach_absolute_time(), idleSince = lastT;
     uint64_t runNs = 0, wakeUntil = 0, uiBurstUntil = 0, gpuHotHoldUntil = 0;
     uint64_t bootCapUntil = lastT + bootCapTicks, wakeCapUntil = 0;
+    (void)bootCapUntil;
     uint32_t down = 0, hold = 0;
     uint32_t thermalTop = topMax;
     uint64_t lastThermalT = lastT, lastLogT = lastT;
@@ -1133,13 +1135,14 @@ static void gpuDcvsThread(void *, wait_result_t) {
                                       (__atomic_load_n(&iceland_thermal_unlock, __ATOMIC_RELAXED) != 0u);
                 const uint32_t pMode = (&iceland_perf_mode != nullptr)
                                            ? __atomic_load_n(&iceland_perf_mode, __ATOMIC_RELAXED) : 1u;
-                const bool unlockOrMax = thUnlock || pMode >= 3u;
-                const uint64_t effHold = unlockOrMax ? gpuHotHoldTicks : (gpuHotHoldTicks * 3ull);
-                int32_t gEmerg = 980, gHard = 980, cEmerg = 1000, gWarm = 940, gHot = 900, gCool = 860, cCool = 890;
-                if (unlockOrMax) {
-                    gEmerg = 1000; gHard = 1020; cEmerg = 1020; gWarm = 980; gHot = 955; gCool = 930; cCool = 950;
+                const bool unlockOrMax = thUnlock; // PerfMode 3 alone must NOT disable GPU thermal protection
+                const uint64_t effHold = unlockOrMax ? gpuHotHoldTicks : (gpuHotHoldTicks * 2ull);
+                int32_t gEmerg = 980, gHard = 990, cEmerg = 990, gWarm = 940, gHot = 900, gCool = 860, cCool = 880;
+                if (pMode == 3u || thUnlock) {
+                    gEmerg = 995; gHard = 1005; cEmerg = 995; gWarm = 955; gHot = 920; gCool = 885; cCool = 910;
+                    if (thUnlock) { gHard = 1010; cEmerg = 1000; }
                 } else if (pMode == 2u) {
-                    gEmerg = 990; gHard = 990; cEmerg = 1010; gWarm = 960; gHot = 935; gCool = 900; cCool = 920;
+                    gEmerg = 985; gHard = 985; cEmerg = 985; gWarm = 945; gHot = 910; gCool = 875; cCool = 895;
                 } else if (pMode == 0u) {
                     gEmerg = 960; gHard = 960; cEmerg = 980; gWarm = 910; gHot = 860; gCool = 820; cCool = 860;
                 }
@@ -1172,28 +1175,26 @@ static void gpuDcvsThread(void *, wait_result_t) {
         const bool lpmOn   = (perfMode == 0u) || (perfMode == 1u && sysLpm);
         const bool perfHi  = (perfMode == 2u);
         const bool perfMax = (perfMode >= 3u);
-        const bool bootQuiet = !perfMax && (t < bootCapUntil);
         const bool wakeQuiet = !perfMax && (t < wakeCapUntil);
         const uint32_t wakeGpuCap = (topMax >= 10u) ? 10u : topMax;
+        const bool inputActive = (t < __atomic_load_n(&gGpuInputBoostUntil, __ATOMIC_ACQUIRE));
+        const bool uiActive = inputActive || (uiBurstActive && smoothBusy >= 12u);
         uint32_t top = (thermalTop < topMax) ? thermalTop : topMax;
         if (lpmOn && lpmCapLvl < top) top = lpmCapLvl;
         else if (perfHi && perfCapLvl < top) top = perfCapLvl;
-        else if (!perfMax && uiFloorLvl < top) top = uiFloorLvl;
-        if (bootQuiet && uiFloorLvl < top) top = uiFloorLvl;
-        if (wakeQuiet && wakeGpuCap < top) top = wakeGpuCap;
-        const bool inputActive = (t < __atomic_load_n(&gGpuInputBoostUntil, __ATOMIC_ACQUIRE));
-        const bool uiActive = inputActive || (uiBurstActive && smoothBusy >= 15u);
+        // Do NOT cap GPU ceiling to L12 (646MHz) during UI frames — allow full burst on UI/touch, relax cap at idle.
+        else if (!perfMax && !uiActive && smoothBusy < 20u && uiFloorLvl < top) top = uiFloorLvl;
+        if (wakeQuiet && !uiActive && wakeGpuCap < top) top = wakeGpuCap;
         static uint64_t sPerfMaxGpuHoldUntil = 0;
         if (perfMax && (smoothBusy >= 18u || (uiBurstActive && smoothBusy >= 15u))) {
             sPerfMaxGpuHoldUntil = t + uiBurstTicks * 2; // Extreme (Mode 3) untouched: 1.0 s 1200 MHz hold
         }
         const bool perfMaxGpuActive = perfMax && (t < sPerfMaxGpuHoldUntil);
         uint32_t floor = minLevel;
-        const uint32_t activeUiLvl = perfMax ? uiDragFloorLvl
-                                   : (perfHi ? uiPerfFloorLvl
-                                   : (lpmOn ? uiLpmFloorLvl : uiBalFloorLvl));
-        if (perfMaxGpuActive) {
-            // Extreme (Mode 3): pin GPU to 1200 MHz briefly on real GPU activity, untouched.
+        const uint32_t activeUiLvl = (perfMax || perfHi) ? uiPerfFloorLvl
+                                   : (lpmOn ? uiLpmFloorLvl : uiBalFloorLvl);
+        if (perfMaxGpuActive && smoothBusy >= 35u) {
+            // Extreme pins max clock only for real sustained GPU load (>=35% busy), not idle desktop.
             floor = top;
         } else if (uiActive && activeUiLvl > floor) {
             floor = activeUiLvl;
@@ -1251,11 +1252,13 @@ static void gpuDcvsThread(void *, wait_result_t) {
             sCpuBwHoldUntil = t + bwHold;
         }
         uint32_t minBw = 2u;
-        if ((perfMaxGpuActive || (perfHi && (cpuMaxUtil >= bwCpuThresh || t < sCpuBwHoldUntil)) || (perfMax && (cpuMaxUtil >= bwCpuThresh || t < sCpuBwHoldUntil))) && lastBattT < 425) {
+        if (((perfMaxGpuActive && smoothBusy >= 35u) || (perfHi && (cpuMaxUtil >= bwCpuThresh || t < sCpuBwHoldUntil)) || (perfMax && (cpuMaxUtil >= bwCpuThresh || t < sCpuBwHoldUntil))) && lastBattT < 425) {
             minBw = perfMax ? 11u : 9u; // Extreme=BW11, Perf=BW9 (untouched)
         } else if (lastGpuT < 1010 && lastBattT < 450) {
             if (perfMax) {
-                if (uiActive || smoothBusy >= 18u || cur >= 15u) minBw = 11u;
+                if (smoothBusy >= 35u || cur >= 15u) minBw = 11u;
+                else if (uiActive || smoothBusy >= 18u) minBw = 7u;
+                else minBw = 4u;
             } else if (perfHi) {
                 if (smoothBusy >= 55u || cur >= 15u) minBw = 9u;
                 else if (uiActive || smoothBusy >= 24u || cur >= 13u) minBw = 7u;
@@ -1269,8 +1272,7 @@ static void gpuDcvsThread(void *, wait_result_t) {
                 else if (uiActive || smoothBusy >= 20u || cpuMaxUtil >= 60u) minBw = 4u;
             }
         }
-        if (wakeQuiet && minBw > 4u) minBw = 4u;
-        else if (bootQuiet && minBw > 5u) minBw = 5u;
+        if (wakeQuiet && !uiActive && minBw > 5u) minBw = 5u;
         if (want != cur || bootBwExpired || minBw != prevMinBw) {
             if (gpuDcvsVote(want, minBw)) {
                 hold = want > cur ? 1 : 0;

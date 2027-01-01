@@ -612,21 +612,19 @@ int openPair(Image &dtb, Image &adsp, const char *source, char *path, size_t siz
 }
 
 int openFirmware(Image &dtb, Image &adsp, char *path, size_t size) {
-    static const uint32_t pauses[] = { 1, 2, 4, 8 };
-    const char *sources[2] = { "modem:", "/private/var/firmware/audio" };
+    // Load ADSP from userland-staged VFS .mbn files ONLY (never raw-read UFS LUN4 FAT from kernel,
+    // which blocks against APFS UFS UTRL polling on this board). setup.sh stages verified .mbn files
+    // into /private/var/firmware/audio/ from the boot FAT payload before retry timeouts expire.
+    static const uint32_t pauses[] = { 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 8, 10, 12, 15 };
+    const char *source = "/private/var/firmware/audio";
     int rc = 0;
-    for (unsigned i = 0;; ++i) {
-        int first = 0;
-        for (unsigned s = 0; s < 2u; ++s) {
-            rc = openPair(dtb, adsp, sources[s], path, size);
-            if (!rc) return 0;
-            if (!s) first = rc;
-            if (rc != ENOENT && rc != ENXIO && rc != EIO) return rc;
-        }
-        rc = first;
-        if (i == sizeof pauses / sizeof pauses[0]) return rc;
-        IOSleep(pauses[i] * 1000u);
+    for (unsigned i = 0; i <= sizeof pauses / sizeof pauses[0]; ++i) {
+        rc = openPair(dtb, adsp, source, path, size);
+        if (!rc) return 0;
+        if (rc != ENOENT && rc != ENXIO && rc != EIO) return rc;
+        if (i < sizeof pauses / sizeof pauses[0]) IOSleep(pauses[i] * 1000u);
     }
+    return rc;
 }
 
 void shutdownDsp(bool dtb, bool adsp) {

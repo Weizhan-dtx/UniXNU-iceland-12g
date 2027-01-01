@@ -501,7 +501,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/nm-a840-cache
-          key: iceland-a840-nm-5b5e2af2-macos26-sdk26-v1
+          key: iceland-a840-nm-bf1666c5-macos26-sdk26-v1
 
       - name: Build & inject A840 NativeMetal userland into payload.img
         if: ${{ !inputs.preflight_only && steps.release.outcome == 'success' }}
@@ -532,7 +532,7 @@ jobs:
           key: ${{ steps.nm_a840_cache.outputs.cache-primary-key }}
 
       - name: Build patched PadMonitor quick-console app (arm64)
-        if: ${{ !inputs.preflight_only }}
+        if: false  # disabled: built by utools-audio CI into local wrap; board workspace lives in BOARD_DIR
         shell: bash
         run: |
           set -euo pipefail

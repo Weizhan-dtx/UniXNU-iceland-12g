@@ -26,7 +26,7 @@ import zlib
 from pathlib import Path
 
 NM_REPO = 'https://github.com/GuangYiDing/NativeMetal.git'
-NM_COMMIT = '5b5e2af214cdce7d382ed4331344dbbbca9658a6'
+NM_COMMIT = 'bf1666c5ba646ea9a017a239c4cfc9f57084b619'
 
 
 def log(msg):
