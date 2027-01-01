@@ -31,7 +31,16 @@ def run(cmd, **kw):
     res = subprocess.run([str(x) for x in cmd], text=True,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
     if res.returncode != 0:
-        raise SystemExit(f'Command failed ({res.returncode}): {cmd}\n{res.stdout[-5000:]}')
+        import re as _re
+        all_lines = res.stdout.splitlines()
+        key_lines = [ln for ln in all_lines if _re.search(r'error:|fatal error|undefined symbol|Symbol .* not found|ld: ', ln)]
+        seen, uniq = set(), []
+        for ln in key_lines:
+            if ln not in seen:
+                seen.add(ln)
+                uniq.append(ln)
+        digest = '\n'.join(uniq[:60]) if uniq else res.stdout[:2000]
+        raise SystemExit(f'Command failed ({res.returncode})\n=== ERROR LINES ===\n{digest}\n=== STDERR TAIL ===\n{res.stdout[-4000:]}')
     return res.stdout
 
 
