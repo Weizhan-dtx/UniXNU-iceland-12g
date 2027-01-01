@@ -1,0 +1,122 @@
+name: Build OPD2513 userland quick tools (PadMonitor, btctl, wpa_supplicant)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build-tools:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Xcode 26.6
+        run: |
+          if [ -d /Applications/Xcode_26.6.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+            echo "DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          clang --version
+      - name: Build PadMonitor and btctl (arm64, ad-hoc signed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUTD="$RUNNER_TEMP/utools"
+          mkdir -p "$OUTD/PadMonitor.app/Contents/MacOS" "$OUTD/PadMonitor.app/Contents/Resources"
+          cp quick-tools/PadMonitor/Info.plist "$OUTD/PadMonitor.app/Contents/Info.plist"
+          clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             quick-tools/PadMonitor/main.m             -framework Cocoa -framework IOKit -framework CoreGraphics -framework CoreAudio -framework QuartzCore             -o "$OUTD/PadMonitor.app/Contents/MacOS/PadMonitor"
+          chmod 755 "$OUTD/PadMonitor.app/Contents/MacOS/PadMonitor"
+          codesign --force --sign - --identifier com.unixnu.padmonitor "$OUTD/PadMonitor.app"
+          (cd "$OUTD" && ditto -c -k --sequesterRsrc --keepParent PadMonitor.app PadMonitor.app.zip)
+          clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/btctl.m -framework Foundation -framework CoreBluetooth             -o "$OUTD/btctl"
+          chmod 755 "$OUTD/btctl"
+          codesign --force --sign - --pagesize 4096 --identifier com.unixnu.btctl "$OUTD/btctl"
+          python3 - <<'PY'
+          import hashlib, os, struct
+          from pathlib import Path
+          outd = Path(os.environ['RUNNER_TEMP']) / 'utools'
+          def cdhash20(macho_path):
+              b = Path(macho_path).read_bytes()
+              ncmd = struct.unpack_from('<I', b, 16)[0]
+              p = 32; cs_off = cs_sz = 0
+              for _ in range(ncmd):
+                  cmd, csz = struct.unpack_from('<II', b, p)
+                  if cmd == 0x1d:
+                      cs_off, cs_sz = struct.unpack_from('<II', b, p + 8)
+                  p += csz
+              assert cs_off, 'no LC_CODE_SIGNATURE'
+              sb = b[cs_off:cs_off+cs_sz]
+              magic, length, count = struct.unpack_from('>III', sb, 0)
+              for k in range(count):
+                  typ, bo = struct.unpack_from('>II', sb, 12 + 8*k)
+                  bm, blen = struct.unpack_from('>II', sb, bo)
+                  if typ == 0 and bm == 0xfade0c02:
+                      blob = sb[bo:bo+blen]
+                      return hashlib.sha256(blob).digest()[:20].hex()
+              raise SystemExit('no CodeDirectory')
+          (outd / 'PadMonitor.cdhash').write_text(cdhash20(outd / 'PadMonitor.app/Contents/MacOS/PadMonitor') + '\n')
+          (outd / 'btctl.cdhash').write_text(cdhash20(outd / 'btctl') + '\n')
+          print('PM20=' + (outd / 'PadMonitor.cdhash').read_text().strip())
+          print('BT20=' + (outd / 'btctl.cdhash').read_text().strip())
+          PY
+      - name: Build official unixnu-wpa_supplicant (sheng backend, macOS)
+        id: sup
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --ssl-no-revoke -fL --retry 3 -o "$RUNNER_TEMP/ath12k.tar.gz" https://codeload.github.com/UniXNU/Ath12kWifi/tar.gz/aa9a1b024ffb5ca782fda6a4f43c23e32f5383af
+          mkdir -p "$RUNNER_TEMP/ath12k_src"
+          tar -xzf "$RUNNER_TEMP/ath12k.tar.gz" -C "$RUNNER_TEMP/ath12k_src" --strip-components=1
+          MOD="$RUNNER_TEMP/ath12k_src"
+          python3 "$MOD/tools/build-supplicant.py" --target macos --jobs 8
+          OUTD="$RUNNER_TEMP/utools"
+          cp "$MOD/out/wpa-macos/bin/wpa_supplicant" "$OUTD/unixnu-wpa_supplicant"
+          chmod 755 "$OUTD/unixnu-wpa_supplicant"
+          codesign --force --sign - --pagesize 4096 --identifier org.unixnu.wifi.supplicant "$OUTD/unixnu-wpa_supplicant"
+          codesign --verify --strict "$OUTD/unixnu-wpa_supplicant"
+          python3 - <<'PY'
+          import hashlib, os, struct
+          from pathlib import Path
+          outd = Path(os.environ['RUNNER_TEMP']) / 'utools'
+          b = (outd / 'unixnu-wpa_supplicant').read_bytes()
+          ncmd = struct.unpack_from('<I', b, 16)[0]
+          p = 32; cs_off = cs_sz = 0
+          for _ in range(ncmd):
+              cmd, csz = struct.unpack_from('<II', b, p)
+              if cmd == 0x1d:
+                  cs_off, cs_sz = struct.unpack_from('<II', b, p + 8)
+              p += csz
+          sb = b[cs_off:cs_off+cs_sz]
+          magic, length, count = struct.unpack_from('>III', sb, 0)
+          for k in range(count):
+              typ, bo = struct.unpack_from('>II', sb, 12 + 8*k)
+              bm, blen = struct.unpack_from('>II', sb, bo)
+              if typ == 0 and bm == 0xfade0c02:
+                  cd = hashlib.sha256(sb[bo:bo+blen]).digest()[:20].hex()
+                  Path(outd / 'supplicant.cdhash').write_text(cd + '\n')
+                  print('SUP20=' + cd)
+                  break
+          PY
+      - name: Pack tools into one zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+          outd = Path(os.environ['RUNNER_TEMP']) / 'utools'
+          zpath = outd / 'utools.zip'
+          with zipfile.ZipFile(zpath, 'w', zipfile.ZIP_DEFLATED) as z:
+              for f in outd.rglob('*'):
+                  if f.is_file() and f.name != 'utools.zip':
+                      z.write(f, f.relative_to(outd).as_posix())
+          print('WROTE', zpath, zpath.stat().st_size)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: utools-bundle
+          path: ${{ runner.temp }}/utools/utools.zip
+          retention-days: 14
