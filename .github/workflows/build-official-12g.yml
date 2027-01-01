@@ -124,7 +124,10 @@ jobs:
         # SoC feed: device-verified SM8850P platform-power patch feed (verified locally 194/194 git apply on c98200f core)
         git clone --no-tags https://github.com/qqraise/UniXNU-sm8850-common.git "$WORKSPACE_ROOT/checkouts/UniXNU-sm8850-common"
         git -C "$WORKSPACE_ROOT/checkouts/UniXNU-sm8850-common" checkout --detach 03b88d1157b767e2ed3150a2f5558a3f4439fbc2
-        echo "SM8850 SoC feed pinned at qqraise 03b88d1157b767e2ed3150a2f5558a3f4439fbc2 (platform-power.patch)"
+        # OPD2513 12G+256G: overlay device-verified sm8850.dtsi (apps_smmu enabled, ufshc iommus SID 0x60, soc/ufshc node names)
+        # from proven 12G main soc-feed; qqraise's skeleton dtsi sets ufshc and apps_smmu status="disabled".
+        cp "$BOARD_DIR/soc-feed/dts/sm8850.dtsi" "$WORKSPACE_ROOT/checkouts/UniXNU-sm8850-common/dts/sm8850.dtsi"
+        echo "SM8850 SoC feed pinned at qqraise 03b88d11 + proven 12G soc-feed/dts/sm8850.dtsi"
         git -C "$SHENG_DIR" submodule update --init --recursive -- \
           drivers/Ath12kWifi drivers/ShengHidInput drivers/QcaBluetooth drivers/QcomDwc3 drivers/QcomIris
         # QcomIris gitignores deps/ rather than storing it as a gitlink; run its official SHA-256-pinned fetch tool.
