@@ -263,6 +263,7 @@ static void writeExtraPlists(void) {
         @"AppleMetricUnits": @YES,
         @"NSAutomaticWindowAnimationsEnabled": @YES,
         @"NSWindowResizeTime": @0.12,
+        @"NSQuitAlwaysKeepsWindows": @NO,
     };
     mergeWritePlist(@"/Users/unixnu/Library/Preferences/.GlobalPreferences.plist", gd, 0600, 501, 20);
     mergeWritePlist(@"/Library/Preferences/.GlobalPreferences.plist", gd, 0644, 0, 0);
@@ -380,6 +381,7 @@ int main(void) {
         lw[@"lastUserName"] = @"unixnu";
         lw[@"RecentUsers"] = @[@"unixnu"];
         lw[@"SHOWFULLNAME"] = @NO;
+        lw[@"TALLogoutSavesState"] = @NO;
         lw[@"DesktopPicture"] = @"/Library/Desktop Pictures/Wallpaper.png";
         [lw removeObjectForKey:@"disableAutoLogin"];
         BOOL okLW = writeInPlace(lwPath, plistBin(lw), 0644, 0, 0);

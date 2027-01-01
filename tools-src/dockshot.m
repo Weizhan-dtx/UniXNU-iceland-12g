@@ -5,6 +5,7 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <ImageIO/ImageIO.h>
+#import <CoreAudio/CoreAudio.h>
 #include <dlfcn.h>
 
 #include <sys/wait.h>
@@ -95,6 +96,23 @@ int main(int argc, const char **argv) {
         if (argc < 2) { fprintf(stderr, "usage\n"); return 2; }
         NSString *mode = [NSString stringWithUTF8String:argv[1]];
         NSString *arg = argc >= 3 ? [NSString stringWithUTF8String:argv[2]] : @"";
+        if ([mode isEqualToString:@"vol"]) {
+            int pct = [arg intValue]; if (pct < 0) pct = 0; if (pct > 100) pct = 100;
+            Float32 scalar = (Float32)pct / 100.0f;
+            AudioDeviceID dev = kAudioObjectUnknown;
+            UInt32 sz = sizeof(dev);
+            AudioObjectPropertyAddress addr = { kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+            OSStatus st = AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &sz, &dev);
+            if (st == noErr && dev != kAudioObjectUnknown) {
+                AudioObjectPropertyAddress va = { kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyScopeOutput, kAudioObjectPropertyElementMain };
+                AudioObjectSetPropertyData(dev, &va, 0, NULL, sizeof(scalar), &scalar);
+                // Also set master element 0 fallback
+                AudioObjectPropertyAddress va0 = { kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyScopeOutput, 0 };
+                AudioObjectSetPropertyData(dev, &va0, 0, NULL, sizeof(scalar), &scalar);
+            }
+            printf("VOL_SET=%d st=%d\n", pct, (int)st);
+            return (st == noErr) ? 0 : 1;
+        }
         if ([mode isEqualToString:@"extract_gpu"]) { if (argc < 4) return 2; return extractGpuBundle(arg, [NSString stringWithUTF8String:argv[3]]); }
         if ([mode isEqualToString:@"shot"]) {
             typedef CGImageRef (*DispShotFn)(CGDirectDisplayID);

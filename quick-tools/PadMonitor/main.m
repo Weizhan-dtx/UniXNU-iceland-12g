@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // 一加平板3Pro控制台 — Modern Liquid-Glass Hardware Telemetry, Fast-Charge, UFS 4.0 Storage & 6-Speaker Pro Acoustic Studio
 #import <Cocoa/Cocoa.h>
+#include <signal.h>
 #import <IOKit/IOKitLib.h>
 #import <IOKit/hid/IOHIDManager.h>
 #import <IOKit/hidsystem/IOHIDLib.h>
@@ -2255,8 +2256,9 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
     [self syncExternalClamshell];
     NSUserDefaults *udInit = [NSUserDefaults standardUserDefaults];
     if ([udInit objectForKey:@"IcelandPerfMode"] != nil) {
-        NSInteger savedMode = [udInit integerForKey:@"IcelandPerfMode"];
-        if (savedMode >= 0 && savedMode <= 3) writePerfMode((uint32_t)savedMode);
+        // Always boot into Balanced (1) so persisted Extreme(3) never causes thermal runaway on launch
+        NSInteger savedMode = 1;
+        writePerfMode(1u);
     }
     writeThermalUnlock(NO);
     if ([udInit objectForKey:@"IcelandRefreshHz"] != nil) {
@@ -2399,7 +2401,7 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
 
 - (void)buildFloatingWidget {
     if (self.widgetPanel) return;
-    const CGFloat W = 336.0, H = 458.0;
+    const CGFloat W = 336.0, H = 506.0;
     NSRect frame = NSMakeRect(0, 0, W, H);
     PadQuickWidgetPanel *panel = [[PadQuickWidgetPanel alloc] initWithContentRect:frame
                                                                         styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
@@ -2450,7 +2452,7 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
 
     // Card 1: Power & Battery (y = 322..406, h = 84)
     CGFloat cw = W - 24.0;
-    NSView *cPwr = [self makeGlassCard:NSMakeRect(12, 322, cw, 84)];
+    NSView *cPwr = [self makeGlassCard:NSMakeRect(12, 370, cw, 84)];
     if ([cPwr isKindOfClass:[NSBox class]]) [(NSBox *)cPwr setFillColor:[NSColor colorWithSRGBRed:0.18 green:0.19 blue:0.23 alpha:1.0]];
     [bg addSubview:cPwr];
     self.wPowerBig = [self makeLabel:@"0.00 W" font:[NSFont monospacedDigitSystemFontOfSize:26 weight:NSFontWeightBold] color:[NSColor labelColor] frame:NSMakeRect(12, 46, 150, 30)];
@@ -2465,7 +2467,7 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
     [cPwr addSubview:self.wBattSub];
 
     // Card 2: CPU / GPU / RAM / Net Telemetry (y = 216..314, h = 98)
-    NSView *cHw = [self makeGlassCard:NSMakeRect(12, 216, cw, 98)];
+    NSView *cHw = [self makeGlassCard:NSMakeRect(12, 264, cw, 98)];
     if ([cHw isKindOfClass:[NSBox class]]) [(NSBox *)cHw setFillColor:[NSColor colorWithSRGBRed:0.18 green:0.19 blue:0.23 alpha:1.0]];
     [bg addSubview:cHw];
     self.wCpuMLabel = [self makeLabel:@"中核 ----MHz --%" font:[NSFont monospacedDigitSystemFontOfSize:10.8 weight:NSFontWeightMedium] color:[NSColor labelColor] frame:NSMakeRect(12, 74, 148, 14)];
@@ -2498,7 +2500,7 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
     [cHw addSubview:self.wMetaLabel];
 
     // Card 3: Controls (Mode, Hz, Brightness, Toggles) (y = 58..208, h = 150)
-    NSView *cCtl = [self makeGlassCard:NSMakeRect(12, 58, cw, 150)];
+    NSView *cCtl = [self makeGlassCard:NSMakeRect(12, 106, cw, 150)];
     if ([cCtl isKindOfClass:[NSBox class]]) [(NSBox *)cCtl setFillColor:[NSColor colorWithSRGBRed:0.18 green:0.19 blue:0.23 alpha:1.0]];
     [bg addSubview:cCtl];
     [cCtl addSubview:[self makeLabel:@"调度" font:[NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium] color:[NSColor secondaryLabelColor] frame:NSMakeRect(12, 118, 36, 16)]];
@@ -2544,28 +2546,55 @@ static void displayReconfigCallback(CGDirectDisplayID d, CGDisplayChangeSummaryF
 
     // Footer Buttons (y = 14..48, h = 34)
     CGFloat bgap = 8.0, bw = floor((cw - bgap * 3.0) / 4.0);
-    self.wHudBtn = [[PadGlassButton alloc] initWithFrame:NSMakeRect(12, 14, bw, 34)];
+    self.wHudBtn = [[PadGlassButton alloc] initWithFrame:NSMakeRect(12, 60, bw, 34)];
     self.wHudBtn.title = [self effectiveHudRunning] ? @"关 HUD" : @"开 HUD";
     self.wHudBtn.target = self; self.wHudBtn.action = @selector(onToggleFpsHud:);
     [bg addSubview:self.wHudBtn];
 
-    PadGlassButton *slBtn = [[PadGlassButton alloc] initWithFrame:NSMakeRect(12 + (bw + bgap), 14, bw, 34)];
+    PadGlassButton *slBtn = [[PadGlassButton alloc] initWithFrame:NSMakeRect(12 + (bw + bgap), 60, bw, 34)];
     slBtn.title = @"休眠";
     slBtn.target = self; slBtn.action = @selector(onSleepNow:);
     [bg addSubview:slBtn];
 
-    self.wDiagBtn = [[PadGlassButton alloc] initWithFrame:NSMakeRect(12 + (bw + bgap) * 2.0, 14, bw, 34)];
+    self.wDiagBtn = [[PadGlassButton alloc] initWithFrame:NSMakeRect(12 + (bw + bgap) * 2.0, 60, bw, 34)];
     self.wDiagBtn.title = @"快照";
     self.wDiagBtn.target = self; self.wDiagBtn.action = @selector(onCopyDiagSnapshot:);
     [bg addSubview:self.wDiagBtn];
 
-    PadGlassButton *andBtn = [[PadGlassButton alloc] initWithFrame:NSMakeRect(12 + (bw + bgap) * 3.0, 14, bw, 34)];
+    PadGlassButton *andBtn = [[PadGlassButton alloc] initWithFrame:NSMakeRect(12 + (bw + bgap) * 3.0, 60, bw, 34)];
     andBtn.title = @"安卓";
     andBtn.destructive = YES;
     andBtn.target = self; andBtn.action = @selector(onSwitchToAndroid:);
     [bg addSubview:andBtn];
 
+    // Wide bottom button: force-quit ALL background user apps completely (no keyboard needed!)
+    PadGlassButton *killBtn = [[PadGlassButton alloc] initWithFrame:NSMakeRect(12, 14, cw, 34)];
+    killBtn.title = @"一键彻底关闭后台 App";
+    killBtn.target = self; killBtn.action = @selector(onKillAllUserApps:);
+    [bg addSubview:killBtn];
+
     self.widgetPanel = panel;
+}
+
+- (void)onKillAllUserApps:(id)s {
+    (void)s;
+    NSWorkspace *ws = [NSWorkspace sharedWorkspace];
+    NSString *selfBid = [NSBundle mainBundle].bundleIdentifier ?: @"";
+    int killed = 0;
+    for (NSRunningApplication *app in [ws runningApplications]) {
+        if (app.activationPolicy != NSApplicationActivationPolicyRegular) continue;
+        NSString *bid = app.bundleIdentifier ?: @"";
+        if ([bid isEqualToString:@"com.apple.finder"] || [bid isEqualToString:selfBid] ||
+            [bid isEqualToString:@"com.unixnu.padkeyboard"] || [bid isEqualToString:@"com.unixnu.padinstaller"]) continue;
+        kill((pid_t)app.processIdentifier, SIGKILL);
+        killed++;
+    }
+    // Clear saved window state so closed apps do not reopen old windows on next launch
+    NSString *ssDir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Saved Application State"];
+    for (NSString *n in ([[NSFileManager defaultManager] contentsOfDirectoryAtPath:ssDir error:nil] ?: @[])) {
+        [[NSFileManager defaultManager] removeItemAtPath:[ssDir stringByAppendingPathComponent:n] error:nil];
+    }
+    printf("CLEAN_KILLED_USER_APPS=%d\n", killed); fflush(stdout);
 }
 
 - (void)positionFloatingWidget {

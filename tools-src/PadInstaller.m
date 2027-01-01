@@ -102,6 +102,8 @@ static NSString *humanMB(unsigned long long b) {
     add(@"搜狗输入法", @"S", [NSColor colorWithRed:0.95 green:0.55 blue:0.10 alpha:1], @"搜狗拼音输入法官方版（官方 zip 安装包，下载后自动解压安装）", @"实用工具", @"https://ime.gtimg.com/pc/sogou_mac_625f_new_guanwang.zip", nil, nil, @"zip", @"https://shurufa.sogou.com/mac", 0);
     add(@"Google Chrome", @"C", [NSColor colorWithRed:0.20 green:0.50 blue:0.95 alpha:1], @"谷歌 Chrome 浏览器官方版（Universal 包含 arm64，下载网页/软件更方便）", @"实用工具", @"https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg", nil, nil, @"dmg", @"https://www.google.cn/chrome/", 0);
     add(@"VS Code", @"VS", [NSColor colorWithRed:0.12 green:0.56 blue:0.90 alpha:1], @"微软 Visual Studio Code（官方最新 arm64 原生包自动下载安装）", @"实用工具", @"https://update.code.visualstudio.com/latest/darwin-arm64/stable", nil, nil, @"zip", @"https://code.visualstudio.com/", 0);
+    add(@"Steam 游戏平台", @"S", [NSColor colorWithRed:0.16 green:0.26 blue:0.36 alpha:1], @"全球游戏平台 Steam 官方 Mac 安装器（安装后可下载 CS2/Dota2 等支持 Mac 的游戏）", @"游戏", @"https://media.cdn.queniuqe.com/client/installer/steam.dmg", nil, nil, @"dmg", @"https://store.steampowered.com/about/", 0);
+    add(@"Minecraft 我的世界", @"M", [NSColor colorWithRed:0.35 green:0.62 blue:0.24 alpha:1], @"Minecraft 官网下载 Mac 启动器（下载完成后自动安装，优先选择原生 arm64 Java 运行更流畅）", @"游戏", @"https://www.minecraft.net/zh-hans/download", nil, nil, @"dmg", @"https://www.minecraft.net/zh-hans/download", 1);
     add(@"IINA 播放器", @"I", [NSColor colorWithRed:0.35 green:0.25 blue:0.75 alpha:1], @"开源现代视频播放器（GitHub 海外源，下载速度取决于网络）", @"视频娱乐", @"https://api.github.com/repos/iina/iina/releases/latest", @"GH", nil, @"dmg", @"https://iina.io/", 0);
     return a;
 }
@@ -563,7 +565,7 @@ static NSString *humanMB(unsigned long long b) {
     [cv addSubview:appsBtn];
 
     // Category bar
-    NSArray *cats = @[@"全部", @"社交聊天", @"音乐", @"视频娱乐", @"办公必备", @"实用工具"];
+    NSArray *cats = @[@"全部", @"社交聊天", @"音乐", @"视频娱乐", @"游戏", @"办公必备", @"实用工具"];
     CGFloat cx = 22.0;
     for (NSString *c in cats) {
         NSButton *b = [NSButton buttonWithTitle:c target:self action:@selector(onCatButton:)];
