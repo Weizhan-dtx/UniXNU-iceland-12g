@@ -59,7 +59,7 @@ jobs:
         fail() { echo "::error::$1"; exit 1; }
         [ -d "$DEVELOPER_DIR" ] || fail "Xcode not found at $DEVELOPER_DIR; installed: $(printf '%s ' /Applications/Xcode_*.app)"
         [ -f "$BOARD_DIR/board.toml" ] || fail "board.toml missing in $BOARD_DIR"
-        [ -f "$BOARD_DIR/patches/uefi/uefi-iceland-12gb.patch" ] || fail "UEFI patch missing"
+        [ -f "$BOARD_DIR/scripts/patch-uefi-12g.py" ] || fail "UEFI patch script missing"
         if [ "$PREFLIGHT_ONLY" != "true" ]; then
           if [ -z "$FW_TAG" ] && ! jq -e '.inputs.firmware_url // "" | length > 0' "$GITHUB_EVENT_PATH" >/dev/null; then
             fail "Provide firmware_release_tag (with opd2513-firmware.tar.gz uploaded to that Release) or firmware_url"
@@ -133,8 +133,7 @@ jobs:
         done
         git clone --no-tags https://github.com/UniXNU/uefi-iceland.git "$UEFI_DIR"
         git -C "$UEFI_DIR" checkout --detach "$UEFI_REF"
-        git -C "$UEFI_DIR" apply --check "$BOARD_DIR/patches/uefi/uefi-iceland-12gb.patch"
-        git -C "$UEFI_DIR" apply "$BOARD_DIR/patches/uefi/uefi-iceland-12gb.patch"
+        python3 "$BOARD_DIR/scripts/patch-uefi-12g.py" "$UEFI_DIR"
         echo "UEFI 12GB memory-map patch applied cleanly on $UEFI_REF"
     - name: Fetch dependencies and verify patch series
       working-directory: ${{ runner.temp }}/iceland-ws/checkouts/UniXNU
