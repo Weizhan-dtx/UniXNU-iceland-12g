@@ -487,9 +487,12 @@ void wifiWorker(void *arg, wait_result_t) {
         if (radioUp && !scanRequested) {
             nw_control_stats cs{};
             nw_wifi_control_stats_get(&cs);
-            if (cs.active_session > 0ULL && ctlUpMs == 0ULL) {
+            if (ctlUpMs == 0ULL) {
                 ctlUpMs = now;
-                iceland_power_log("iceland-wifi: Phase 2 supplicant control session active\n");
+                if (cs.active_session > 0ULL)
+                    iceland_power_log("iceland-wifi: Phase 2 supplicant control session active\n");
+                else
+                    iceland_power_log("iceland-wifi: Phase 2 no supplicant control session; using kernel scan path\n");
             }
             if (ctlUpMs != 0ULL && (now - ctlUpMs >= 1000ULL)) {
                 scanRequested = true;
