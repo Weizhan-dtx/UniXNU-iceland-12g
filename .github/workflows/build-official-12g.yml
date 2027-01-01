@@ -345,6 +345,12 @@ jobs:
         fi
         git -C "$AD740_SRC" fetch --depth=1 origin 0bd6c5e4528833401bd635224862c3f111587866 || true
         git -C "$AD740_SRC" checkout --detach 0bd6c5e4528833401bd635224862c3f111587866
+        ADM_SRC="$WORKSPACE_ROOT/checkouts/AdrenoMetal"
+        if [ ! -d "$ADM_SRC/.git" ]; then
+          git clone --no-tags https://github.com/UniXNU/AdrenoMetal.git "$ADM_SRC"
+        fi
+        git -C "$ADM_SRC" fetch --depth=1 origin a28c12ee2abee7ad6297c43f54a2629a6c3c33d1 || true
+        git -C "$ADM_SRC" checkout --detach a28c12ee2abee7ad6297c43f54a2629a6c3c33d1
         python3 - <<'PY_AD740'
         import os, shutil, sys
         from pathlib import Path
@@ -352,13 +358,23 @@ jobs:
         from unixnu.cli import parser
         from unixnu.config import Context
         ctx = Context(parser().parse_args(['status', '-D', os.environ['BOARD_DIR'], '--json']))
+        tree_drivers = Path(ctx.tree) / 'drivers'
         src = Path(os.environ['WORKSPACE_ROOT']) / 'checkouts' / 'Adreno740'
-        dst = Path(ctx.tree) / 'drivers' / 'Adreno740'
+        dst = tree_drivers / 'Adreno740'
         if dst.is_symlink() or dst.exists():
             shutil.rmtree(dst)
         shutil.copytree(src, dst, ignore=shutil.ignore_patterns('.git'))
         assert (dst / 'NativeAdrenoABI.h').is_file(), dst
         print('Header-only Adreno740 ABI dir staged at:', dst, flush=True)
+        # NativeAdrenoAccelerator.cpp includes ../AdrenoMetal/OriginalAcceleratorABI.h (relative to source dir).
+        # AdrenoMetal is only staged as headers (its metal2vulkan plugin build is never added to [components] include).
+        msrc = Path(os.environ['WORKSPACE_ROOT']) / 'checkouts' / 'AdrenoMetal'
+        mdst = tree_drivers / 'AdrenoMetal'
+        if mdst.is_symlink() or mdst.exists():
+            shutil.rmtree(mdst)
+        shutil.copytree(msrc, mdst, ignore=shutil.ignore_patterns('.git'))
+        assert (mdst / 'OriginalAcceleratorABI.h').is_file(), mdst
+        print('Header-only AdrenoMetal dir staged at:', mdst, flush=True)
         PY_AD740
         ./unixnu ipsw fetch -D "$BOARD_DIR" --target DEBUG
         ./unixnu build kernel package firmware payload -D "$BOARD_DIR" --uefi "$UEFI_DIR" \
