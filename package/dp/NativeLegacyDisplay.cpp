@@ -2061,7 +2061,9 @@ public:
         if(!dpOut) {
             startDirect();
             ovResetState();
-            if(directOn && icelandDpu && &iceland_dpu_ov_ready && iceland_dpu_ov_ready()) {
+            unsigned ovLayerOpt=0;
+            PE_parse_boot_argn("dpu-ov-layers",&ovLayerOpt,sizeof(ovLayerOpt));
+            if(ovLayerOpt==1u && directOn && icelandDpu && &iceland_dpu_ov_ready && iceland_dpu_ov_ready()) {
                 uint32_t dpuLayers=(&iceland_dpu_ov_max_layers)?iceland_dpu_ov_max_layers():2u;
                 if(dpuLayers>=2u) {
                     if(dpuLayers>4u)dpuLayers=4u;
@@ -2070,6 +2072,11 @@ public:
                     publishMultiLayers(dpuLayers);
                     IOLog("disp: %u-layer\n",dpuLayers);
                 }
+            } else {
+                ovMultiLayer=false;
+                ovState.maxLayers=1u;
+                publishOneLayer();
+                IOLog("disp: R0 1-layer FullFrame no cursor plane\n");
             }
             if(&iceland_dpout_start)iceland_dpout_start();
         } else if(IOWorkLoop *loop=getWorkLoop()) {
@@ -2084,12 +2091,22 @@ public:
     // full-screen layer (an app's Metal layer) to the display as a detached layer of its own, copied through the IOSurfaceAccelerator
     // scaler, which does not exist here (backboardd aborts: "Failed to create IOSurfaceAccelerator"). This display scans out one layer.
     void publishOneLayer() {
-        OSDictionary *layers=OSDictionary::withCapacity(1);
+        // R0 contract (UniXNU GopFramebuffer#31 / sheng PR#360):
+        // Single full-frame layer, software cursor rendered into Layer 0 by WindowServer (no hardware cursor plane
+        // stealing VBlank slots and starving desktop flips), truthful zero-rotation, IOMFBDisableFlip=true.
+        ovMultiLayer=false;
+        ovState.maxLayers=1u;
+        OSDictionary *layers=OSDictionary::withCapacity(2);
         OSNumber *count=OSNumber::withNumber(1ULL,32);
-        if(layers && count && layers->setObject("MaxNumLayers",count))setProperty("IOMFBNumLayers",layers);
+        if(layers && count && layers->setObject("MaxNumLayers",count) &&
+           layers->setObject("FullFrameRequired",kOSBooleanTrue) &&
+           setProperty("IOMFBSupportsRotation",kOSBooleanFalse) &&
+           setProperty("SupportsRotation",kOSBooleanFalse) &&
+           setProperty("IOMFBDisableFlip",kOSBooleanTrue)) {
+            setProperty("IOMFBNumLayers",layers);
+        }
         OSSafeReleaseNULL(count);OSSafeReleaseNULL(layers);
         removeProperty("CursorPlane");
-        removeProperty("IOMFBDisableFlip");
         removeProperty("IOMFBRGBMultiPlaneSupportKey");
     }
     void publishMultiLayers(uint32_t maxLayers) {
