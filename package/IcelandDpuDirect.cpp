@@ -943,6 +943,15 @@ extern "C" int iceland_dpu_dfps_set(uint32_t hz) {
     const uint32_t mode = (hz >> 16) & 0xffu;
     hz &= 0xfffu;
     if (hz == 0u) return 0;
+    // Fix panel black borders / top white bar: default to factory 120Hz raw register snapshot restore.
+    // The 144/90/60 branches below compute hactive=(end-start)=566 on dual-link DSC ACTIVE_H and hardcode vbp=52
+    // (factory is 272), corrupting DSI INTF timing (observed hv=634x2480). Only allow via explicit dpu-exp-dfps=1.
+    uint32_t expDfps = 0;
+    PE_parse_boot_argn("dpu-exp-dfps", &expDfps, sizeof(expDfps));
+    if (expDfps != 1u) {
+        hz = 120u;
+        if (gDfps.saved.curHz == 120u && mode == 0u) return 0;
+    }
     const uint32_t hact = gDfps.saved.hactive;
     const uint32_t vact = gDfps.saved.vactive;
     if (hact < 400u || hact > 2000u || vact != 2400u) return -3;

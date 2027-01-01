@@ -425,7 +425,7 @@ void cpufreqWorker(void *arg, wait_result_t) {
         const uint32_t bootCapLvl[2]     = { pctLvl(0, 88u), pctLvl(1, 80u) }; // boot ceiling allows full UI burst
         const uint32_t bootFloorLvl[2]   = { pctLvl(0, 20u), pctLvl(1, 14u) }; // low boot floor (ramp via util/kick)
         const uint32_t lpmCapLvl[2]      = { pctLvl(0, 44u), pctLvl(1, 34u) }; // PowerSave cap
-        const uint32_t balCapLvl[2]      = { pctLvl(0, 84u), pctLvl(1, 78u) }; // Balanced ceiling ~3.05/3.43 GHz (not throttled to 2 GHz)
+        const uint32_t balCapLvl[2]      = { pctLvl(0, 76u), pctLvl(1, 70u) }; // Balanced ceiling ~3.05/3.43 GHz (not throttled to 2 GHz)
         const uint32_t perfCapLvl[2]     = { pctLvl(0, 92u), pctLvl(1, 86u) }; // Performance ceiling
         bool throttled[2] = { false, false };
         uint32_t downHold[2] = { 0, 0 };
@@ -606,15 +606,14 @@ void cpufreqWorker(void *arg, wait_result_t) {
                     __atomic_store_n(&gSocMaxTempDeci, maxT, __ATOMIC_RELEASE);
                 }
                 __atomic_fetch_add(&gCpuTempChecks, 1u, __ATOMIC_RELEASE);
-                int32_t effEmerg  = 960, effTooHot = 900, effHot = 850, effCool = 780;
+                int32_t effEmerg = 915, effTooHot = 865, effHot = 825, effCool = 765;
                 if (pMode == 3u) {
-                    effEmerg = 990; effTooHot = 950; effHot = 900; effCool = 840;
-                    if (thUnlock) { effEmerg = 1005; effTooHot = 970; effHot = 925; effCool = 860; }
+                    effEmerg = 960; effTooHot = 925; effHot = 885; effCool = 830;
+                    if (thUnlock) { effEmerg = 990; effTooHot = 955; effHot = 915; effCool = 860; }
                 } else if (pMode == 2u) {
-                    effEmerg = 980; effTooHot = 930; effHot = 880; effCool = 820;
-                    if (thUnlock) { effEmerg = 995; effTooHot = 960; effHot = 910; effCool = 845; }
+                    effEmerg = 935; effTooHot = 895; effHot = 855; effCool = 795;
                 } else if (pMode == 0u) {
-                    effEmerg = 920; effTooHot = 860; effHot = 800; effCool = 740;
+                    effEmerg = 890; effTooHot = 840; effHot = 790; effCool = 735;
                 }
                 for (unsigned d = 0; d < scanDomains; ++d) {
                     if (!domTarget[d] || temp[d] <= -1000) continue;
@@ -630,28 +629,23 @@ void cpufreqWorker(void *arg, wait_result_t) {
                         const uint32_t hardMin = pctLvl(d, (d == 0u) ? 42u : 36u);
                         hotHoldUntilNs[d] = tNs + 2000000000ULL;
                         if (cap > hardMin) cap = hardMin;
-                    } else if (temp[d] >= effEmerg) { // Stage-1 ceiling: step down meaningfully so heat drops fast
-                        const uint32_t emergMin = pctLvl(d, (d == 0u) ? 50u : 42u);
-                        hotHoldUntilNs[d] = tNs + 2000000000ULL;
+                    } else if (temp[d] >= effEmerg) { // >=91.5C Balanced: direct smooth cap to ~1.7GHz for 5s (no wall bounce)
+                        const uint32_t emergMin = pctLvl(d, (d == 0u) ? 42u : 38u);
+                        hotHoldUntilNs[d] = tNs + 5000000000ULL;
                         if (cap > emergMin) cap = emergMin;
-                    } else if (temp[d] >= effTooHot || battT >= 425) {
-                        hotHoldUntilNs[d] = tNs + (unlockOrMax ? 600000000ULL : 1500000000ULL);
-                        if (cap > severeFloor) {
-                            const uint32_t stepDown = unlockOrMax ? 3u : 4u;
-                            cap = (cap > severeFloor + stepDown) ? (cap - stepDown) : severeFloor;
-                        } else if (allowClimb && cap < severeFloor) {
-                            cap = (cap + 1u <= severeFloor) ? (cap + 1u) : severeFloor;
-                        }
-                    } else if (temp[d] >= effHot || battT >= 405) {
-                        if (cap > floorLvl[d]) {
-                            cap = (cap > floorLvl[d] + 1u) ? (cap - 1u) : floorLvl[d];
-                        } else if (allowClimb && cap < floorLvl[d]) {
-                            cap = (cap + 1u <= floorLvl[d]) ? (cap + 1u) : floorLvl[d];
-                        }
+                    } else if (temp[d] >= effTooHot || battT >= 425) { // >=86.5C: direct smooth cap to ~2.0GHz for 4s
+                        const uint32_t hotCapTarget = pctLvl(d, (d == 0u) ? 52u : 48u);
+                        hotHoldUntilNs[d] = tNs + (unlockOrMax ? 1000000000ULL : 4000000000ULL);
+                        if (cap > hotCapTarget) cap = hotCapTarget;
+                    } else if (temp[d] >= effHot || battT >= 405) { // >=82.5C: hold <=~2.25GHz and do NOT climb while >=hot-1.5C
+                        const uint32_t warmCapTarget = pctLvl(d, (d == 0u) ? 62u : 56u);
+                        if (cap > warmCapTarget) cap = warmCapTarget;
+                        hotHoldUntilNs[d] = tNs + 1500000000ULL;
                     } else if (allowClimb && temp[d] <= effCool && battT < 405 && cap < domTarget[d]) {
                         const uint32_t maxRecov = holdActive ? floorLvl[d] : domTarget[d];
+                        const uint32_t gentleStep = (tNs < hotHoldUntilNs[d] + 4000000000ULL) ? 1u : climbStep;
                         if (cap < maxRecov) {
-                            cap = (cap + climbStep <= maxRecov) ? (cap + climbStep) : maxRecov;
+                            cap = (cap + gentleStep <= maxRecov) ? (cap + gentleStep) : maxRecov;
                         }
                     } else if (allowClimb && cap < floorLvl[d] && battT < 425) {
                         cap = (cap + climbStep <= floorLvl[d]) ? (cap + climbStep) : floorLvl[d];
@@ -702,7 +696,7 @@ void cpufreqWorker(void *arg, wait_result_t) {
                 if (!domTarget[d]) continue;
                 uint32_t effCap = thermalCap[d];
                 if (lpmActive && lpmCapLvl[d] < effCap) effCap = lpmCapLvl[d];
-                if (balMode && !inputBoost && balCapLvl[d] < effCap) effCap = balCapLvl[d];
+                if (balMode && balCapLvl[d] < effCap) effCap = balCapLvl[d]; // Balanced cap applies also during touch (no 4.4GHz heat runaway)
                 if (perfHigh && !bootBoost && perfCapLvl[d] < effCap) effCap = perfCapLvl[d];
                 if (wakeQuiet && !bootBoost && !perfMax) {
                     if (wakeCapLpm[d] < effCap) effCap = wakeCapLpm[d];

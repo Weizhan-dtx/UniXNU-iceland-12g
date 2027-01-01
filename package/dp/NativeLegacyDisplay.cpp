@@ -924,14 +924,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
             }
             const uint64_t cont=mach_continuous_time(),abs=mach_absolute_time();
             vsyncStamp=(now<=abs)?(cont-(abs-now)):cont;
-            if(!dpOut && &iceland_dpu_dfps_hz) {
-                const unsigned dh=iceland_dpu_dfps_hz();
-                if(dh>=30u && dh<=240u && dh!=vsyncHz) {
-                    vsyncHz=dh;
-                    nanoseconds_to_absolutetime(1000000000ull/dh,&vsyncInterval);
-                    native_legacy_set_refresh_properties(this);
-                }
-            }
+            // Keep compositor vsync locked to panel native timing (boot-arg vsync=120); never chase corrupted dfps curHz.
             if(vsyncWanted())native_legacy_vsync_notify(this,now,vsyncStamp,vsyncInterval);
 #else
             if(vsyncWanted())native_legacy_vsync_notify(this,now,mach_continuous_time(),vsyncInterval);
