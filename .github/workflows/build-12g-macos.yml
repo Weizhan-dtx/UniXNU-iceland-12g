@@ -319,10 +319,10 @@ jobs:
           btxt = btxt.replace(anchor, inject, 1)
           bp.write_text(btxt)
           print('Injected self-contained WCN7860 Peach 9-patch code into build-ath12k-wifi.py')
+          PY
           git -C "$SHENG_DIR/drivers/Ath12kWifi" apply --check "$BOARD_DIR/quick-wifi/nw/0014-nw-kernel-scan.patch"
           git -C "$SHENG_DIR/drivers/Ath12kWifi" apply "$BOARD_DIR/quick-wifi/nw/0014-nw-kernel-scan.patch"
           echo "Applied 0016 nw_cfg80211/nw_mainline kernel scan fallback patch OK"
-          PY
       - name: Prebuild Ath12k Wi-Fi kernel objects
         if: ${{ !inputs.preflight_only }}
         env:
