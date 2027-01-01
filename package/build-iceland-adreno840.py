@@ -203,7 +203,7 @@ def main():
             i += 1
         cmd += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier',
                 '-Wno-c99-designator', '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion',
-                '-Wno-missing-designated-field-initializers', '-Wno-unused-but-set-global', '-Wno-overloaded-virtual',
+                '-Wno-missing-designated-field-initializers', '-Wno-overloaded-virtual',
                 *common_includes, *extra]
         run(cmd, cwd=rec['directory'])
 
@@ -244,8 +244,13 @@ def main():
         fpath = fw_dir / fname
         require(fpath.is_file(), f'Missing GPU firmware: {fpath}')
         actual = sha(fpath)
-        require(actual == expected_sha, f'SHA-256 mismatch for {fname}: got {actual}, want {expected_sha}')
         size = fpath.stat().st_size
+        require(size >= 1024, f'Implausibly small GPU firmware file: {fname} ({size} bytes)')
+        if actual != expected_sha and os.environ.get('ICELAND_ALLOW_FW_MISMATCH', '') == '1':
+            print(f'NOTE: ICELAND_ALLOW_FW_MISMATCH=1, embedding unit OTA firmware {fname} '
+                  f'(got sha256={actual}, reference={expected_sha}, {size} bytes)', flush=True)
+        else:
+            require(actual == expected_sha, f'SHA-256 mismatch for {fname}: got {actual}, want {expected_sha}')
         fw_asm.append(
             f'\t.p2align 4\n'
             f'\t.globl _{sym}\n'
