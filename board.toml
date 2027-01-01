@@ -24,7 +24,6 @@ include = [
   "XnuPrelink",
   "DarwinBoot",
   "GopFramebuffer",
-  "AppleKeyStoreState",
   "RamBlock",
   "VerifiedRoot",
   "ArmSmmu4K",
@@ -45,7 +44,6 @@ archives = [
   "build-software-aes-bindings.py",
   "build-libpthread-kernel.py",
   "component:RamBlock",
-  "component:AppleKeyStoreState",
   "build-iceland-source-storage.py",
   "build-iceland-legacy-display.py",
   "build-iceland-adreno840.py",
@@ -53,9 +51,7 @@ archives = [
 
 [kernel.prelink]
 # Exclude stock AppleCredentialManager.kext so MinimalAppleACM (package/acm, boot-arg acm=3) owns the class without OSMetaClass clash.
-extra_args = [
-  "--root", "!com.apple.driver.AppleCredentialManager",
-]
+extra_args = []
 
 [device_tree]
 source = "device:dts/iceland.dts"
@@ -122,12 +118,11 @@ text_fixups = [
   "dyld_shared_cache_arm64e.03,5b6ce84,8a782036,2a062036",
 ]
 kernel_args = [
-  "-v",
   "serial=3",
   "timebase-hz=19200000",
   "timebase-user=1",
-  "acm=3",
-  "aks=1",
+  "acm=0",
+  "acm_fastsim=1",
   "offline-key-events=1",
   "apfs-boot-shim=1",
   "cs-lazy=1",
@@ -141,6 +136,10 @@ kernel_args = [
   "iceland-gpu-dcvs=1",
   "dpu-direct=1",
   "dpu-dfps=144",
+  "vsync=144",
+  "vsync-fixed=1",
+  "vsync-lock=1",
+  "gop-timed-present=1",
   "ethernet=1",
   "fb-half=2",
   "fb-gpu=1",
@@ -159,10 +158,6 @@ kernel_args = [
   "offline-legacy-transfer=1",
   "offline-legacy-cpu-present=1",
   "offline-legacy-phase=4",
-  "vsync=144",
-  "vsync-fixed=1",
-  "vsync-lock=1",
-  "gop-timed-present=1",
   "touch=4",
   "touch-hid=1",
   "touch-split=1",
@@ -174,7 +169,10 @@ kernel_args = [
   "cpufreq=2",
   "wifi=3",
   "bt=2",
-  "opd2513-auto-reboot=600",
+  "data-persist=2",
+  "amfi_get_out_of_my_way=1",
+  "cs_enforcement_disable=1",
+  "opd2513-auto-reboot=540",
 ]
 
 [payload.adt]

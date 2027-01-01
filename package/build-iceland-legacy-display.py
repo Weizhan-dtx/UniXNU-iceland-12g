@@ -492,13 +492,22 @@ extern "C" volatile uint32_t native_ufs_dpu_state = 0;
 ''')
     compile_cpp(support_src, out / 'LegacyDisplaySupport27.o')
 
-    # 5. Compile AppleKeyStoreState (NativeKeyStoreEvents + KeyStoreProbe)
-    aks_src = tree / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp'
-    aks_obj = out / 'NativeKeyStoreEvents.o'
-    aks_late = out / 'NativeKeyStoreEvents.late.o'
-    compile_cpp(aks_src, aks_obj)
-    make_late(objcopy, aks_obj, aks_late, 'NativeKeyStoreEvents.cpp')
-    compile_cpp(pkg / 'KeyStoreProbe.cpp', out / 'KeyStoreProbe.o')
+    # 5. Compile Erhai KeyStoreStandIn + SepManagerStandIn (per-UID software keybags + selector 43 keys)
+    ks_src = pkg / 'erhai-keystore/KeyStoreStandIn.cpp'
+    sep_src = pkg / 'erhai-keystore/SepManagerStandIn.cpp'
+    ks_probe_src = pkg / 'erhai-keystore/ErhaiKeystoreProbe.cpp'
+    stubs_src = pkg / 'erhai-keystore/CckemWeakStubs.cpp'
+    _ks_extra = ('-Wno-unused-function', '-Wno-unused-variable', '-Wno-unused-private-field',
+                 '-Wno-unused-but-set-variable', '-Wno-unused-local-typedef', '-Wno-missing-field-initializers',
+                 '-Wno-sign-compare', '-Wno-ignored-qualifiers', '-Wno-non-virtual-dtor')
+    compile_cpp(ks_src, out / 'KeyStoreStandIn.o', _ks_extra)
+    make_late(objcopy, out / 'KeyStoreStandIn.o', out / 'KeyStoreStandIn.late.o', 'KeyStoreStandIn.cpp')
+    ks_late = out / 'KeyStoreStandIn.late.o'
+    compile_cpp(sep_src, out / 'SepManagerStandIn.o', _ks_extra)
+    make_late(objcopy, out / 'SepManagerStandIn.o', out / 'SepManagerStandIn.late.o', 'SepManagerStandIn.cpp')
+    sep_late = out / 'SepManagerStandIn.late.o'
+    compile_cpp(ks_probe_src, out / 'ErhaiKeystoreProbe.o', _ks_extra)
+    compile_cpp(stubs_src, out / 'CckemWeakStubs.o', _ks_extra)
 
     # 6. Compile SoftwareAES (NativeAES + SoftwareAesProbe + 26C5035r IOAESAccelerator ABI bindings)
     aes_abi_path = pkg / 'software-aes-26C5035r.json'
@@ -713,14 +722,14 @@ extern "C" volatile uint32_t native_ufs_dpu_state = 0;
                  out / 'touch/NativeHidInput.late.o', out / 'touch/IcelandMtpDevice.late.o',
                  out / 'usb/IcelandDwc3.late.o', out / 'wifi/IcelandWifiProbe.o',
                  out / 'wifi/IcelandWifiRuntime.o', out / 'dp/IcelandDp.o',
-                 aks_late, aes_late, disp_late, gop_late, eth_late):
+                 ks_late, sep_late, aes_late, disp_late, gop_late, eth_late):
         _move_text_const_to_data_const(_obj)
     archive = out / 'libNativeLegacyDisplay.late.a'
     archive.unlink(missing_ok=True)
     archive_objs = [
         disp_late, out / 'original-bindings.o', out / 'original-addresses.o',
         out / 'IcelandLegacyDisplayProbe.o', out / 'IcelandDpuDirect.o', out / 'LegacyDisplaySupport27.o', gop_late,
-        out / 'KeyStoreProbe.o', aks_late,
+        ks_late, sep_late, out / 'ErhaiKeystoreProbe.o', out / 'CckemWeakStubs.o',
         aes_late, out / 'aes-bindings.o', out / 'aes-addresses.o', out / 'SoftwareAesProbe.o',
         eth_late, eth_out / 'eth-bindings.o', eth_out / 'eth-addresses.o',
         soft_gpu_obj,
@@ -742,7 +751,7 @@ extern "C" volatile uint32_t native_ufs_dpu_state = 0;
         disp_src, gop_dir / 'NativeLegacyRequest.h', gop_dir / 'NativeGOPPresenter.cpp',
         gop_dir / 'NativeGOPWire.h', gop_dir / 'NativeHalfCodes.h', gop_dir / 'NativeLatchSchedule.h',
         gop_dir / 'NativeScanReturn.h', gop_dir / 'NativeSnapshotPin.h', gop_dir / 'NativeTimedPresent.h',
-        probe_src, abi_path, pkg / 'KeyStoreProbe.cpp', aks_src,
+        probe_src, abi_path, ks_src, sep_src, ks_probe_src, stubs_src,
         aes_src, aes_dir / 'OriginalAESABI.h', pkg / 'SoftwareAesProbe.cpp', aes_abi_path,
         eth_src, eth_abi_path, soft_gpu_src,
     ]
