@@ -5,6 +5,8 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <ImageIO/ImageIO.h>
+#include <dlfcn.h>
+
 #include <sys/wait.h>
 #include <unistd.h>
 #include <notify.h>
@@ -35,10 +37,12 @@ int main(int argc, const char **argv) {
         NSString *mode = [NSString stringWithUTF8String:argv[1]];
         NSString *arg = [NSString stringWithUTF8String:argv[2]];
         if ([mode isEqualToString:@"shot"]) {
-            CGImageRef img = CGDisplayCreateImage(CGMainDisplayID());
-            if (!img) {
-                img = CGWindowListCreateImage(CGRectInfinite, kCGWindowListOptionOnScreenOnly, kCGNullWindowID, kCGWindowImageDefault);
-            }
+            typedef CGImageRef (*DispShotFn)(CGDirectDisplayID);
+            typedef CGImageRef (*WinShotFn)(CGRect, uint32_t, uint32_t, uint32_t);
+            DispShotFn fn1 = (DispShotFn)dlsym(RTLD_DEFAULT, "CGDisplayCreateImage");
+            WinShotFn fn2 = (WinShotFn)dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+            CGImageRef img = fn1 ? fn1(CGMainDisplayID()) : NULL;
+            if (!img && fn2) img = fn2(CGRectInfinite, 0 /*onScreenOnly*/, 0, 0);
             if (!img) { printf("CG_SHOT_NULL\n"); return 1; }
             NSURL *u = [NSURL fileURLWithPath:arg];
             CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)u, CFSTR("public.png"), 1, NULL);
