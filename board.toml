@@ -50,7 +50,7 @@ archives = [
 ]
 
 [kernel.prelink]
-# Exclude stock AppleCredentialManager.kext so MinimalAppleACM (package/acm, boot-arg acm=3) owns the class without OSMetaClass clash.
+# Keep stock AppleCredentialManager.kext in prelink (used with acm_fastsim=1 software engine + Erhai AppleKeyStore; MinimalAppleACM excluded).
 extra_args = []
 
 [device_tree]

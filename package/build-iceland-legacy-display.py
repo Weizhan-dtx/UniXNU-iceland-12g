@@ -755,13 +755,6 @@ extern "C" int opd_ufs_probe_gear(char *out, size_t out_sz) {
     # Reuse build_video's helper to keep plain S_REGULAR __TEXT,__const inside __DATA_CONST,__const
     # so __PRELINK_TEXT fits comfortably after adding PR #10 (pogo + MTP).
     from build_video import _move_text_const_to_data_const
-    for _obj in (*pogo_objs, *audio_objs, *camera_objs,
-                 out / 'touch/NativeHidInput.late.o', out / 'touch/IcelandMtpDevice.late.o',
-                 out / 'usb/IcelandDwc3.late.o', out / 'wifi/IcelandWifiProbe.o',
-                 out / 'wifi/IcelandWifiRuntime.o', out / 'dp/IcelandDp.o',
-                 ks_late, sep_late, out / 'ErhaiKeystoreProbe.o', out / 'CckemWeakStubs.o',
-                 aes_late, disp_late, gop_late, eth_late):
-        _move_text_const_to_data_const(_obj)
     archive = out / 'libNativeLegacyDisplay.late.a'
     archive.unlink(missing_ok=True)
     archive_objs = [
@@ -783,6 +776,19 @@ extern "C" int opd_ufs_probe_gear(char *out, size_t out_sz) {
         *video_objs,
         *camera_objs,
     ]
+    # Move plain __TEXT,__const into __DATA_CONST,__const across the exact objects going into the archive.
+    # _move_text_const_to_data_const is idempotent (only touches S_REGULAR __TEXT,__const sections) and
+    # iterating archive_objs avoids stale hardcoded paths (e.g. non-existent wifi/IcelandWifiProbe.o).
+    _seen_obj = set()
+    for _obj in archive_objs:
+        _op = Path(_obj)
+        require(_op.is_file(), f'Missing archive object before ar: {_op}')
+        _key = str(_op.resolve())
+        if _key not in _seen_obj:
+            _seen_obj.add(_key)
+            _move_text_const_to_data_const(_op)
+    archive_objs = list(dict.fromkeys(str(x) for x in archive_objs))
+    archive_objs = [Path(x) for x in archive_objs]
     run(['xcrun', 'ar', 'rcs', str(archive), *map(str, archive_objs)])
 
     sources = [
