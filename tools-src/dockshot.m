@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <notify.h>
 #include <zlib.h>
+#include <sys/stat.h>
 
 
 static int runAsUser501(NSString *path, NSArray *args) {
