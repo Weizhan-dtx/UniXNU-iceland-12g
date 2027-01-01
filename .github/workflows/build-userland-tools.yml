@@ -39,6 +39,9 @@ jobs:
           clang -arch arm64 -mmacosx-version-min=15.0 -Os -fobjc-arc             tools-src/odpw.m -framework Foundation -framework OpenDirectory             -o "$OUTD/odpw"
           chmod 755 "$OUTD/odpw"
           codesign --force --sign - --pagesize 4096 --identifier com.unixnu.odpw "$OUTD/odpw"
+          clang -arch arm64 -mmacosx-version-min=15.0 -Os             tools-src/cfgfix.m -framework Foundation             -o "$OUTD/cfgfix"
+          chmod 755 "$OUTD/cfgfix"
+          codesign --force --sign - --pagesize 4096 --identifier com.unixnu.cfgfix "$OUTD/cfgfix"
           python3 - <<'PY'
           import hashlib, os, struct
           from pathlib import Path
@@ -65,6 +68,8 @@ jobs:
           (outd / 'PadMonitor.cdhash').write_text(cdhash20(outd / 'PadMonitor.app/Contents/MacOS/PadMonitor') + '\n')
           (outd / 'btctl.cdhash').write_text(cdhash20(outd / 'btctl') + '\n')
           (outd / 'odpw.cdhash').write_text(cdhash20(outd / 'odpw') + '\n')
+          (outd / 'cfgfix.cdhash').write_text(cdhash20(outd / 'cfgfix') + '\n')
+          print('CFGFIX20=' + (outd / 'cfgfix.cdhash').read_text().strip())
           print('ODPW20=' + (outd / 'odpw.cdhash').read_text().strip())
           print('PM20=' + (outd / 'PadMonitor.cdhash').read_text().strip())
           print('BT20=' + (outd / 'btctl.cdhash').read_text().strip())
