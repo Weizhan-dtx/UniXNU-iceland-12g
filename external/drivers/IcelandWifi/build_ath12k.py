@@ -428,6 +428,68 @@ static int ath12k_qmi_wlanfw_mode_send'''
             1,
         )
         qmi_dst.write_text(qs)
+    # v5: fix v7.0.14 host_cap strings that silently missed in the older v4 replacements above.
+    # Align Peach (0x110e) host_cap with SM8850P cnss2.ko so firmware does not enter AUX_UC and RDDM.
+    if 'peach host_cap v5:' not in qs:
+        old_feat_v5 = (
+            '\tif (ab->hw_params->qmi_cnss_feature_bitmap) {\n'
+            '\t\treq.feature_list_valid = 1;\n'
+            '\t\treq.feature_list = ab->hw_params->qmi_cnss_feature_bitmap;\n'
+            '\t}'
+        )
+        new_feat_v5 = (
+            '\tif (ab->device_id == 0x110e) {\n'
+            '\t\treq.feature_list_valid = 1;\n'
+            '\t\treq.feature_list = 0;\n'
+            '\t\treq.platform_name_valid = 1;\n'
+            '\t\tstrscpy(req.platform_name, "Qualcomm Technologies, Inc. Canoe MTP,iceland-O", sizeof(req.platform_name));\n'
+            '\t} else if (ab->hw_params->qmi_cnss_feature_bitmap) {\n'
+            '\t\treq.feature_list_valid = 1;\n'
+            '\t\treq.feature_list = ab->hw_params->qmi_cnss_feature_bitmap;\n'
+            '\t}'
+        )
+        old_nm_v5 = (
+            '\tif (ab->hw_params->internal_sleep_clock) {\n'
+            '\t\treq.nm_modem_valid = 1;\n'
+            '\n'
+            '\t\t/* Notify firmware that this is non-qualcomm platform. */\n'
+            '\t\treq.nm_modem |= HOST_CSTATE_BIT;\n'
+            '\n'
+            '\t\t/* Notify firmware about the sleep clock selection,\n'
+            '\t\t * nm_modem_bit[1] is used for this purpose. Host driver on\n'
+            '\t\t * non-qualcomm platforms should select internal sleep\n'
+            '\t\t * clock.\n'
+            '\t\t */\n'
+            '\t\treq.nm_modem |= SLEEP_CLOCK_SELECT_INTERNAL_BIT;\n'
+            '\t\treq.nm_modem |= PLATFORM_CAP_PCIE_GLOBAL_RESET;\n'
+            '\t}'
+        )
+        new_nm_v5 = (
+            '\tif (ab->device_id == 0x110e) {\n'
+            '\t\treq.nm_modem_valid = 1;\n'
+            '\t\treq.nm_modem = SLEEP_CLOCK_SELECT_INTERNAL_BIT;\n'
+            '\t} else if (ab->hw_params->internal_sleep_clock) {\n'
+            '\t\treq.nm_modem_valid = 1;\n'
+            '\t\treq.nm_modem |= HOST_CSTATE_BIT;\n'
+            '\t\treq.nm_modem |= SLEEP_CLOCK_SELECT_INTERNAL_BIT;\n'
+            '\t\treq.nm_modem |= PLATFORM_CAP_PCIE_GLOBAL_RESET;\n'
+            '\t}'
+        )
+        old_memcfg_v5 = '\treq.mem_cfg_mode_valid = 1;'
+        new_memcfg_v5 = '\treq.mem_cfg_mode_valid = (ab->device_id == 0x110e) ? 0 : 1;'
+        old_aux_v5 = '\tif (hw_params->fw.download_aux_ucode) {\n'
+        new_aux_v5 = '\tif (hw_params->fw.download_aux_ucode && ab->device_id != 0x110e) {\n'
+        old_mlo_call_v5 = '\tret = ath12k_host_cap_parse_mlo(ab, &req);'
+        new_mlo_call_v5 = ('\tath12k_info(ab, "peach host_cap v5: feat=0x%llx nm=0x%x memcfg_v=%u plat_v=%u\\n",\n'
+                           '\t    (unsigned long long)req.feature_list, req.nm_modem, req.mem_cfg_mode_valid, req.platform_name_valid);\n'
+                           '\tret = ath12k_host_cap_parse_mlo(ab, &req);')
+        for old_s, new_s in ((old_feat_v5, new_feat_v5), (old_nm_v5, new_nm_v5),
+                             (old_memcfg_v5, new_memcfg_v5), (old_aux_v5, new_aux_v5),
+                             (old_mlo_call_v5, new_mlo_call_v5)):
+            assert qs.count(old_s) == 1, f'host_cap v5 anchor mismatch: {old_s[:70]!r} count={qs.count(old_s)}'
+            qs = qs.replace(old_s, new_s, 1)
+        qmi_dst.write_text(qs)
+        print('Applied Peach host_cap v5 fixes to qmi.c', flush=True)
     if 'peach cold_boot_cal:' not in qs:
         # 1. Disable WMI FWLOG spam (enable_fwlog=0) in ath12k_qmi_wlanfw_wlan_ini_send
         qs = qs.replace(
