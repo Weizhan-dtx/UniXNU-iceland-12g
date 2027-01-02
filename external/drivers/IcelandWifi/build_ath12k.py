@@ -560,6 +560,89 @@ static void ath12k_qmi_msg_fw_ready_cb'''
         )
         qmi_dst.write_text(qs)
 
+    # v6: proven WCN7860 Peach bring-up (baldur 0001/0003, oppo5pro 0014):
+    # feature_list = PERST_NO_PULL | AUX_UC_SUPPORT (0x50, QDSS_CFG_MISS=0) -> firmware waits for QDSS config,
+    # so AUX_UC is delivered BEFORE firmware init (avoids AUX_UC err=90 and immediate post-FW_READY RDDM).
+    # Order in load_bdf: m3_info -> aux_uc_info -> qdss cfg -> FW_READY -> direct stock MISSION (no mode 7 detour).
+    if 'peach host_cap v6:' not in qs:
+        old_feat_v6 = (
+            '\t/* IcelandWifi qmi.c is dedicated to Peach WCN7860 (0x110e) on OPD2513: force cnss2.ko Peach host_cap. */\n'
+            '\treq.feature_list_valid = 1;\n'
+            '\treq.feature_list = 0;\n'
+            '\treq.platform_name_valid = 1;\n'
+            '\tstrscpy(req.platform_name, "Qualcomm Technologies, Inc. Canoe MTP,iceland-O", sizeof(req.platform_name));'
+        )
+        new_feat_v6 = (
+            '\t/* WCN7860 Peach host_cap v6: PERST_NO_PULL | AUX_UC_SUPPORT = 0x50 (QDSS_CFG_MISS=0). */\n'
+            '\treq.feature_list_valid = 1;\n'
+            '\treq.feature_list = BIT(CNSS_PCIE_PERST_NO_PULL_V01) | BIT(CNSS_AUX_UC_SUPPORT_V01);'
+        )
+        old_nm_v6 = (
+            '\tif (1) {\n'
+            '\t\treq.nm_modem_valid = 1;\n'
+            '\t\treq.nm_modem = SLEEP_CLOCK_SELECT_INTERNAL_BIT;\n'
+            '\t} else if (ab->hw_params->internal_sleep_clock) {'
+        )
+        new_nm_v6 = '\tif (ab->hw_params->internal_sleep_clock) {'
+        old_log_v6 = (
+            '\tath12k_info(ab, "peach host_cap v5: feat=0x%llx nm=0x%x memcfg_v=%u plat_v=%u\\n",\n'
+            '\t    (unsigned long long)req.feature_list, req.nm_modem, req.mem_cfg_mode_valid, req.platform_name_valid);'
+        )
+        new_log_v6 = (
+            '\tath12k_info(ab, "peach host_cap v6: feat=0x%llx nm=0x%x nm_v=%u memcfg_v=%u cal_done=%u ondem=%u/%u plat_v=%u\\n",\n'
+            '\t    (unsigned long long)req.feature_list, req.nm_modem, req.nm_modem_valid, req.mem_cfg_mode_valid,\n'
+            '\t    req.cal_done, req.nw_on_demand_mem, req.nw_on_demand_mem_valid, req.platform_name_valid);'
+        )
+        old_mlo_v6 = '\tu8 hw_link_id = 0;\n\tint i, j, ret;\n\n\tif (!ab->qmi.num_radios'
+        new_mlo_v6 = (
+            '\tu8 hw_link_id = 0;\n\tint i, j, ret;\n\n'
+            '\tif (!ag->mlo_capable) {\n'
+            '\t\tath12k_dbg(ab, ATH12K_DBG_QMI, "MLO is disabled hence skip QMI MLO cap");\n'
+            '\t\treturn 0;\n\t}\n\n'
+            '\tif (!ab->qmi.num_radios'
+        )
+        old_cal_v6 = (
+            '\t\t\tif (!ab->qmi.cal_done) {\n'
+            '\t\t\t\tint cal_rc = ath12k_qmi_wlanfw_mode_send(ab, 7);\n'
+            '\t\t\t\tath12k_info(ab, "peach cold_boot_cal: mode=7 sent ret=%d -> waiting 0x3e CAL_DONE_IND\\n", cal_rc);\n'
+            '\t\t\t\tif (cal_rc >= 0)\n'
+            '\t\t\t\t\tbreak;\n'
+            '\t\t\t} else {\n'
+            '\t\t\t\tath12k_info(ab, "peach cold_boot_cal: CAL_DONE -> trying direct MISSION (no mode=OFF)\\n");\n'
+            '\t\t\t}\n'
+            '\t\t\tret = ath12k_core_qmi_firmware_ready(ab);\n'
+            '\t\t\tif (ret && ab->qmi.cal_done) {\n'
+            '\t\t\t\tint off_rc = ath12k_qmi_wlanfw_mode_send(ab, ATH12K_FIRMWARE_MODE_OFF);\n'
+            '\t\t\t\tath12k_info(ab, "peach cold_boot_cal: direct MISSION failed ret=%d -> mode=OFF ret=%d\\n", ret, off_rc);\n'
+            '\t\t\t}'
+        )
+        new_cal_v6 = '\t\t\tret = ath12k_core_qmi_firmware_ready(ab);'
+        old_aux_resp = (
+            '\tif (resp.resp.result != QMI_RESULT_SUCCESS_V01) {\n'
+            '\t\tath12k_warn(ab, "qmi AUX_UC info request failed, result: %d, err: %d\\n",'
+        )
+        new_aux_resp = (
+            '\tath12k_info(ab, "peach aux_uc_info resp: res=%d err=%d addr=0x%llx size=%u\\n",\n'
+            '\t    resp.resp.result, resp.resp.error, (unsigned long long)req.addr, (unsigned)req.size);\n'
+            + old_aux_resp
+        )
+        pairs_v6 = (
+            ('\treq.mem_cfg_mode_valid = 0;', '\treq.mem_cfg_mode_valid = 1;'),
+            (old_feat_v6, new_feat_v6),
+            (old_nm_v6, new_nm_v6),
+            ('\treq.nw_on_demand_mem = 1;\n', '\treq.nw_on_demand_mem = nw_on_demand_ddr;\n'),
+            (old_log_v6, new_log_v6),
+            ('\tif (0 && hw_params->fw.download_aux_ucode) {\n', '\tif (hw_params->fw.download_aux_ucode) {\n'),
+            (old_mlo_v6, new_mlo_v6),
+            (old_cal_v6, new_cal_v6),
+            (old_aux_resp, new_aux_resp),
+        )
+        for old_s, new_s in pairs_v6:
+            assert qs.count(old_s) == 1, f'host_cap v6 anchor mismatch: {old_s[:70]!r} count={qs.count(old_s)}'
+            qs = qs.replace(old_s, new_s, 1)
+        qmi_dst.write_text(qs)
+        print('Applied Peach host_cap v6 fixes to qmi.c', flush=True)
+
     # Also log MHI status callbacks at info level in out/ath12k-src/mhi.c
     mhi_orig = MODULE / 'deps/linux/drivers/net/wireless/ath/ath12k/mhi.c'
     mhi_dst = WORK / 'ath12k-src/mhi.c'

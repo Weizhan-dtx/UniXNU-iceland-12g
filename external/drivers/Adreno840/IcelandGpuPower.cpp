@@ -935,7 +935,7 @@ static void gpuDcvsThread(void *, wait_result_t) {
     const uint32_t uiLpmFloorLvl = (topMax >= 5u) ? 5u : topMax;    // L5 = 342 MHz low-power PowerSave touch/UI floor
     const uint32_t uiFloorLvl = (topMax >= 12u) ? 12u : topMax;     // L12 = 646 MHz Balanced ceiling (<=~8W board)
     const uint32_t lpmCapLvl = (topMax >= 8u) ? 8u : topMax;        // L8 = 461 MHz PowerSave ceiling (~4-5.5W board)
-    const uint32_t perfCapLvl = (topMax >= 16u) ? 16u : topMax;     // L16 = 967 MHz Performance ceiling (controlled)
+    const uint32_t perfCapLvl = topMax;                           // Performance: allow full 1200 MHz on load (thermalTop throttles)
     const uint32_t uiBalFloorLvl = (topMax >= 10u) ? 10u : topMax;  // L10 = 539 MHz Balanced cool 144Hz UI floor
     const uint32_t uiPerfFloorLvl = (topMax >= 14u) ? 14u : topMax; // L14 = 826 MHz Performance UI floor
     const uint32_t uiDragFloorLvl = (topMax >= 18u) ? 18u : topMax; // L18 = 1200 MHz Extreme UI floor (unchanged)
@@ -1172,8 +1172,8 @@ static void gpuDcvsThread(void *, wait_result_t) {
         const bool lpmOn   = (perfMode == 0u) || (perfMode == 1u && sysLpm);
         const bool perfHi  = (perfMode == 2u);
         const bool perfMax = (perfMode >= 3u);
-        const bool bootQuiet = !perfMax && (t < bootCapUntil);
-        const bool wakeQuiet = !perfMax && (t < wakeCapUntil);
+        const bool bootQuiet = !perfMax && !perfHi && (t < bootCapUntil);
+        const bool wakeQuiet = !perfMax && !perfHi && (t < wakeCapUntil);
         const uint32_t wakeGpuCap = (topMax >= 10u) ? 10u : topMax;
         uint32_t top = (thermalTop < topMax) ? thermalTop : topMax;
         if (lpmOn && lpmCapLvl < top) top = lpmCapLvl;

@@ -29,7 +29,7 @@ uint32_t iceland_dpu_dfps_hz(void) __attribute__((weak_import));
 int iceland_dpu_dfps_idle_set(bool enterIdle) __attribute__((weak_import));
 int iceland_dpu_dfps_vfp_step(bool enterIdle) __attribute__((weak_import));
 volatile uint32_t iceland_thermal_unlock = 0u;
-volatile uint32_t iceland_perf_mode = 1u;
+volatile uint32_t iceland_perf_mode = 2u; // default Performance for responsive UI (override via iceland-perf-mode=0..3)
 volatile uint32_t iceland_vsync_pace_hz = 0u; // 0=省电(PowerSave), 1=均衡(Balanced), 2=性能(Performance), 3=极致(Extreme)
 void iceland_power_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void iceland_cpufreq_probe(void);
@@ -488,7 +488,7 @@ void cpufreqWorker(void *arg, wait_result_t) {
         // Real MHz-calibrated ceilings & floors for Modes 0/1/2 (fixes linear index overshoot to 3763 MHz).
         const uint32_t inputFloorLpm[2]  = { mhzFloorLvl(0, 1200u), mhzFloorLvl(1, 1000u) };
         const uint32_t inputFloorBal[2]  = { mhzFloorLvl(0, 1600u), mhzFloorLvl(1, 1400u) };
-        const uint32_t inputFloorPerf[2] = { mhzFloorLvl(0, 2350u), mhzFloorLvl(1, 2250u) };
+        const uint32_t inputFloorPerf[2]  = { mhzFloorLvl(0, 2400u), mhzFloorLvl(1, 2600u) };
         const uint32_t inputFloorMax[2]  = { pctLvl(0, 78u), pctLvl(1, 65u) }; // Extreme touch boost (untouched)
         const uint32_t gpuLightBal[2]    = { mhzFloorLvl(0, 1250u), mhzFloorLvl(1, 1050u) };
         const uint32_t gpuLightLpm[2]    = { mhzFloorLvl(0, 1050u), mhzFloorLvl(1,  900u) };
@@ -498,9 +498,9 @@ void cpufreqWorker(void *arg, wait_result_t) {
         const uint32_t bootFloorLvl[2]   = { mhzFloorLvl(0, 1000u), mhzFloorLvl(1,  950u) };
         const uint32_t lpmCapLvl[2]      = { mhzFloorLvl(0, 1670u), mhzFloorLvl(1, 1600u) };
         const uint32_t balCapLvl[2]      = { mhzFloorLvl(0, 2112u), mhzFloorLvl(1, 2050u) };
-        const uint32_t perfCapLvl[2]     = { mhzFloorLvl(0, 3033u), mhzFloorLvl(1, 3264u) };
+        const uint32_t perfCapLvl[2]     = { mhzFloorLvl(0, 3328u), mhzFloorLvl(1, 3628u) };
         const uint32_t quietBgCapBal     = mhzFloorLvl(0, 1670u); // quiet single-core daemon cap (Mode 1)
-        const uint32_t quietBgCapPerf    = mhzFloorLvl(0, 2112u); // quiet single-core daemon cap (Mode 2)
+        const uint32_t quietBgCapPerf    = mhzFloorLvl(0, 2700u); // quiet single-core daemon cap (Mode 2, avoids launch choke)
         bool throttled[2] = { false, false };
         uint32_t downHold[2] = { 0, 0 };
         uint32_t hiStreak[2] = { 0, 0 };
@@ -1003,10 +1003,10 @@ void cpufreqWorker(void *arg, wait_result_t) {
                 if (lpmActive && lpmCapLvl[d] < effCap) effCap = lpmCapLvl[d];
                 if (balMode && balCapLvl[d] < effCap) effCap = balCapLvl[d];
                 if (perfHigh && !bootBoost && perfCapLvl[d] < effCap) effCap = perfCapLvl[d];
-                if (wakeQuiet && !bootBoost && !perfMax) {
+                if (wakeQuiet && !bootBoost && perfMode < 2u) {
                     if (wakeCapLpm[d] < effCap) effCap = wakeCapLpm[d];
                 }
-                if (bootCap && !perfMax && bootCapLvl[d] < effCap) effCap = bootCapLvl[d];
+                if (bootCap && perfMode < 2u && bootCapLvl[d] < effCap) effCap = bootCapLvl[d];
                 // Single-core quiet daemon cap (Modes 1/2): keep background single-thread daemons from
                 // dragging all 6 M cores to 3 GHz when no touch/GPU burst or multi-core load is present.
                 if (d == 0u && !perfMax && !lpmActive && !bootBoost && !inputBoost && !gpuHeavy &&
@@ -1387,6 +1387,12 @@ extern "C" void iceland_cpufreq_probe(void) {
     if (started) return;
     unsigned mode = 0;
     if (!PE_parse_boot_argn("cpufreq", &mode, sizeof mode) || mode == 0u) return;
+    uint32_t pmArg = 0u;
+    if ((PE_parse_boot_argn("iceland-perf-mode", &pmArg, sizeof pmArg) ||
+         PE_parse_boot_argn("perf-mode", &pmArg, sizeof pmArg)) && pmArg <= 3u) {
+        __atomic_store_n(&iceland_perf_mode, pmArg, __ATOMIC_RELAXED);
+        iceland_power_log("[cpufreq] boot-arg perf mode = %u\n", pmArg);
+    }
     started = true;
     thread_t th = nullptr;
     if (kernel_thread_start(cpufreqWorker, reinterpret_cast<void *>(static_cast<uintptr_t>(mode)), &th) == KERN_SUCCESS) {
