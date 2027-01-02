@@ -1,0 +1,96 @@
+name: package-younixnu-l5
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_run:
+        description: 'Run ID supplying yn-kernel-dtb (prelinked kernel.macho + ADT)'
+        required: true
+        default: '53273883053'
+      metal_run:
+        description: 'Run ID supplying yn-metal-bundle (NativeAdrenoMetal.bundle + cdhash)'
+        required: true
+        default: '53279647855'
+      auto_reboot:
+        description: 'Seconds before auto reboot to Android during RAM boot test'
+        required: false
+        default: '360'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  package:
+    name: Assemble L5 image from prebuilt kernel and Metal bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+
+      - name: Download prebuilt kernel and DTB
+        uses: actions/download-artifact@v4
+        with:
+          name: yn-kernel-dtb
+          path: ${{ runner.temp }}/kdt
+          run-id: ${{ inputs.kernel_run }}
+          github-token: ${{ github.token }}
+
+      - name: Download prebuilt NativeMetal bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: yn-metal-bundle
+          path: ${{ runner.temp }}/metal
+          run-id: ${{ inputs.metal_run }}
+          github-token: ${{ github.token }}
+
+      - name: Download and verify base L5 image
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/base-dl"
+          curl -fL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/base-dl/base-v13-boot.img" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/younixnu-base-assets/base-v13-boot.img"
+          echo "9188b895e0aaa0d126d6bad8cd61cf13ac737f86102f470e8989e159db1ec03b  $RUNNER_TEMP/base-dl/base-v13-boot.img" | sha256sum -c -
+
+      - name: Locate artifacts and assemble L5 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          KERNEL=$(find "$RUNNER_TEMP/kdt" -type f -name kernel.macho | head -n 1)
+          ADT=$(find "$RUNNER_TEMP/kdt" -type f -name "device-tree.normalized.adt" | head -n 1)
+          [ -n "$ADT" ] || ADT=$(find "$RUNNER_TEMP/kdt" -type f -name "*.adt" | head -n 1)
+          echo "Using kernel: $KERNEL ($(stat -c%s "$KERNEL") B)"
+          echo "Using ADT: $ADT ($(stat -c%s "$ADT") B)"
+          test -n "$KERNEL" -a -s "$KERNEL"
+          test -n "$ADT" -a -s "$ADT"
+          python3 -X utf8 "$GITHUB_WORKSPACE/ci-12g/assemble_l5_image.py" \
+            --base-img "$RUNNER_TEMP/base-dl/base-v13-boot.img" \
+            --kernel "$KERNEL" \
+            --adt "$ADT" \
+            --metal-dir "$RUNNER_TEMP/metal" \
+            --fw-b64-dir "$GITHUB_WORKSPACE/ci-12g/fw-b64" \
+            --scripts-root "$GITHUB_WORKSPACE/ci-12g/ref_scripts" \
+            --board-toml "$GITHUB_WORKSPACE/device/oneplus/iceland/BoardConfig.toml" \
+            --auto-reboot "${{ inputs.auto_reboot || '360' }}" \
+            --out "$RUNNER_TEMP/boot-younixnu-12g.img"
+
+      - name: Upload L5 image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-younixnu-12g
+          path: ${{ runner.temp }}/boot-younixnu-12g.img
+          if-no-files-found: error
+
+      - name: Publish to fixed release tag for fast CDN download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="younixnu-v05-ready"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "YouNiXNU v0.5 ready boot images" --notes "Cloud-assembled L5 RAM-boot images"
+          gh release upload "$TAG" "$RUNNER_TEMP/boot-younixnu-12g.img" --repo "$GITHUB_REPOSITORY" --clobber
