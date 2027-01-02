@@ -781,12 +781,6 @@ void cpufreqWorker(void *arg, wait_result_t) {
         }
         iceland_power_log("[cpufreq] SM8850P dual-cluster DVFS active (load_telemetry=%d d0_max=%uMHz d1_sust=%uMHz d1_boost=%uMHz)\n",
                           hasCpuLoad ? 1 : 0, domMHz(0, domTarget[0]), domMHz(1, domTarget[1]), domMHz(1, domBoostLvl[1]));
-        {
-            extern "C" { extern uint64_t max_mem; extern uint64_t max_mem_actual; }
-            iceland_power_log("[cpufreq] RAM max_mem=%llu max_mem_actual=%llu (%llu.%02llu GiB)\n",
-                              (unsigned long long)max_mem, (unsigned long long)max_mem_actual,
-                              (unsigned long long)(max_mem >> 30), (unsigned long long)(((max_mem & ((1ULL<<30)-1)) * 100) >> 30));
-        }
         __atomic_store_n(&gCpuWorkerReady, 1u, __ATOMIC_RELEASE);
 
         for (;;) {
