@@ -10,6 +10,14 @@ on:
         description: 'Optional run ID of a previous run whose yn-kernel-dtb artifact supplies kernel.macho and ADT (skips kernel rebuild)'
         required: false
         default: ''
+      reuse_sdk_from:
+        description: 'Optional run ID whose macosx-sdk-tar artifact is reused (skips macos-26 sdk job when kernel is rebuilt)'
+        required: false
+        default: ''
+      reuse_metal_from:
+        description: 'Optional run ID whose yn-metal-bundle artifact is reused (skips Mesa and NativeMetal rebuild)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -18,7 +26,7 @@ permissions:
 jobs:
   sdk:
     name: Export macOS SDK tarball
-    if: ${{ inputs.reuse_kernel_from == '' }}
+    if: ${{ inputs.reuse_kernel_from == '' && inputs.reuse_sdk_from == '' }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -49,7 +57,7 @@ jobs:
     name: Build YouNiXNU kernel + drivers + Metal + L5 image on Linux
     runs-on: ubuntu-24.04
     needs: sdk
-    if: ${{ always() && (inputs.reuse_kernel_from != '' || needs.sdk.result == 'success') }}
+    if: ${{ always() && (inputs.reuse_kernel_from != '' || inputs.reuse_sdk_from != '' || needs.sdk.result == 'success') }}
     timeout-minutes: 240
     env:
       UNIXNU_TOOLCHAIN: /opt/unixnu-linux
@@ -67,19 +75,19 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Download macosx-sdk-tar artifact
-        if: ${{ inputs.reuse_kernel_from == '' }}
+        if: ${{ inputs.reuse_kernel_from == '' && inputs.reuse_sdk_from == '' }}
         uses: actions/download-artifact@v4
         with:
           name: macosx-sdk-tar
           path: ${{ runner.temp }}/sdk-dl
 
       - name: Download macosx-sdk-tar from kernel run
-        if: ${{ inputs.reuse_kernel_from != '' }}
+        if: ${{ inputs.reuse_kernel_from != '' || inputs.reuse_sdk_from != '' }}
         uses: actions/download-artifact@v4
         with:
           name: macosx-sdk-tar
           path: ${{ runner.temp }}/sdk-dl
-          run-id: ${{ inputs.reuse_kernel_from }}
+          run-id: ${{ inputs.reuse_kernel_from != '' && inputs.reuse_kernel_from || inputs.reuse_sdk_from }}
           github-token: ${{ github.token }}
 
       - name: Unpack MacOSX SDK
@@ -166,6 +174,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -X utf8 ci-12g/assemble_ws.py --repo "$GITHUB_WORKSPACE" --ws "$WS_DIR"
+          python3 -X utf8 ci-12g/patch_adreno_vm16k.py "$WS_DIR"
 
       - name: Prepare unit firmware inputs (inputs/gpu-fw, inputs/touch-fw)
         shell: bash
@@ -278,7 +287,26 @@ jobs:
             ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/kernel/legacy-tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
           if-no-files-found: warn
 
+      - name: Restore NativeMetal bundle from previous run
+        if: ${{ inputs.reuse_metal_from != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: yn-metal-bundle
+          path: ${{ runner.temp }}/nativemetal-out
+          run-id: ${{ inputs.reuse_metal_from }}
+          github-token: ${{ github.token }}
+
+      - name: Verify restored NativeMetal bundle
+        if: ${{ inputs.reuse_metal_from != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          find "$RUNNER_TEMP/nativemetal-out" -maxdepth 3 -name "NativeAdrenoMetal*" -print
+          test -s "$(find "$RUNNER_TEMP/nativemetal-out" -name NativeAdrenoMetal.cdhash -type f | head -n 1)"
+          find "$RUNNER_TEMP/nativemetal-out" -type d -name NativeAdrenoMetal.bundle | grep -q .
+
       - name: Build Mesa IR3 libs and cross-compile NativeAdrenoMetal.bundle
+        if: ${{ inputs.reuse_metal_from == '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -389,7 +417,7 @@ jobs:
           cat "$METAL_OUT/NativeAdrenoMetal.cdhash"
 
       - name: Archive NativeMetal bundle intermediate outputs
-        if: always()
+        if: ${{ always() && inputs.reuse_metal_from == '' }}
         uses: actions/upload-artifact@v4
         with:
           name: yn-metal-bundle
