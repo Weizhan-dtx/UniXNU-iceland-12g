@@ -247,36 +247,18 @@ def apply_offline_config(mount: Path):
     widx = wallpaper_index(now, wurl)
     write_plist(uh / "Library/Application Support/com.apple.wallpaper/Store/Index.plist", widx, uid=501, gid=20)
 
-    # Timezone Asia/Shanghai
-    tz_data = None
-    cands = [Path("/usr/share/zoneinfo/Asia/Shanghai"), Path("/var/db/timezone/zoneinfo/Asia/Shanghai")]
-    os_root = OS_MOUNT_DIR[0]
-    if os_root is not None:
-        cands += [Path(os_root) / "usr/share/zoneinfo/Asia/Shanghai", Path(os_root) / "var/db/timezone/zoneinfo/Asia/Shanghai"]
-    for cp in cands:
-        try:
-            if cp.is_file() and not cp.is_symlink() and cp.stat().st_size > 50:
-                tz_data = cp.read_bytes()
-                break
-        except Exception:
-            pass
-    assert tz_data and tz_data[:4] == b"TZif", "failed to locate real Asia/Shanghai TZif zoneinfo file"
-    write_real(mount / "private/var/db/timezone/zoneinfo/Asia/Shanghai", tz_data, 0o644)
+    # Timezone Asia/Shanghai preference ONLY.
+    # IMPORTANT: Do NOT create private/var/db/timezone/zoneinfo as a real directory or pre-write
+    # private/etc/localtime. On macOS /var/db/timezone/zoneinfo must be a SYMLINK managed by tzinit
+    # (-> /usr/share/zoneinfo.default for the system dataset); a real directory there makes tzinit fail
+    # with "Unlink of zoneinfo symlink failed: Directory not empty" / "File exists" and exit(17),
+    # which is a critical-process exit that halts launchd boot tasks. Leave zoneinfo/localtime to tzinit
+    # exactly like upstream make-macos-data-seed.py does.
+    merge_plist(mount / "Library/Preferences/.GlobalPreferences.plist", {
+        "com.apple.timezone": "Asia/Shanghai",
+    })
     # Native macOS marker preventing Spotlight from indexing Data volume (zero mdutil runtime commands)
     write_real(mount / ".metadata_never_index", b"", 0o644)
-    lt = mount / "private/etc/localtime"
-    if MOUNT_ROOT is not None:
-        for comp in ("private", "etc"):
-            pass
-        for cur in (mount / "private", mount / "private/etc"):
-            if os.path.islink(cur):
-                os.unlink(cur)
-            cur.mkdir(parents=True, exist_ok=True)
-    else:
-        lt.parent.mkdir(parents=True, exist_ok=True)
-    if os.path.lexists(lt):
-        os.unlink(lt)
-    os.symlink("/var/db/timezone/zoneinfo/Asia/Shanghai", lt)
 
     # Erhai-style launchd disabled jobs (offline, loaded before first spawn -> zero hang callers)
     sys_dis = {

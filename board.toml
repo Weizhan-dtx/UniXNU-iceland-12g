@@ -128,7 +128,7 @@ text_fixups = [
   "dyld_shared_cache_arm64e.03,5b6ce84,8a782036,2a062036",
 ]
 kernel_args = [
-  "-v",
+  "-v", "vc-text=1", "interrupt-masked-debug-mode=0", "sched_preemption_disable_debug_mode=0",
   "serial=3",
   "debug=0x14e",
   "timebase-hz=19200000",
@@ -185,7 +185,7 @@ kernel_args = [
   "cpufreq=2",
   "wifi=3",
   "bt=2",
-  "data-persist=0",
+  "data-persist=2", "data-reset=1",
   "opd2513-auto-reboot=240",
 ]
 

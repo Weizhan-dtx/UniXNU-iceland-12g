@@ -124,7 +124,7 @@ def main():
     line = next(l for l in toml.splitlines() if l.startswith("args = "))
     args = line[len('args = "'):-1].split()
     for req in ("dpu-dfps=144", "vsync=144", "vsync-fixed=1", "vsync-lock=1", "acm_fastsim=1", "acm=0",
-                "data-persist=0", "opd2513-panic-reboot=1", "timebase-hz=19200000", "cpufreq=2", "iceland-gpu-dcvs=1",
+                "data-persist=2", "opd2513-panic-reboot=1", "timebase-hz=19200000", "cpufreq=2", "iceland-gpu-dcvs=1",
                 "smp=1", "armcpu-spi-ipi=1", "armcpu-self-ipi=1", "armcpu-edge=1",
                 "iceland-gpu=11", "gpu-metal=1", "dpu-direct=1", "adsp=2", "audio=3"):
         assert req in args, f"missing expected boot-arg {req} in {args}"
