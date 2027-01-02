@@ -197,6 +197,26 @@ def main():
     rec = json.loads(recipe_path.read_text().strip().rstrip(','))
     c_rec = json.loads(c_recipe_path.read_text().strip().rstrip(','))
 
+    # Unify C-kit callback ptrauth schemas with C++ callers before compiling touch/audio/video/SMMU objects
+    # (proven 12G main branch PAC ABI layer; C discriminator-0 vs C++ type-hash discriminator mismatch).
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from c_ptrauth_abi import annotate_c_abi_headers
+    ws_root = pkg.parents[2]
+    annotate_c_abi_headers([
+        tree / 'kits/ArmSmmu4K',
+        device.parent / 'UniXNU/kits/ArmSmmu4K',
+        ws_root / 'checkouts/UniXNU-sheng/package',
+        ws_root / 'checkouts/UniXNU/drivers/QcomGeniSpi',
+        ws_root / 'checkouts/UniXNU-sheng/drivers/QcomIris/include',
+        ws_root / 'checkouts/UniXNU-sheng/drivers/QcomIris/src',
+        ws_root / 'checkouts/UniXNU-sheng/drivers/QcomIris/shim',
+        ws_root / 'checkouts/UniXNU-sheng/drivers/QcomIris/kernel',
+        pkg, pkg / 'common', pkg / 'touch', pkg / 'audio', pkg / 'video',
+        pkg / 'power', pkg / 'dp', pkg / 'camera', pkg / 'usb', pkg / 'wifi',
+        pkg / 'bluetooth',
+    ], label='legacy-display',
+       bridge_c_path=(tree / 'build/native-legacy-display/c_ptrauth_bridges_legacy.c'))
+
     # Extract compiler, target triple, and sysroot directly from the XNU kernel recipe (works on Linux!)
     clang_bin = rec['arguments'][0]
     sdk = ''
@@ -798,6 +818,12 @@ extern "C" int opd_ufs_probe_gear(char *out, size_t out_sz) {
     from build_video import _move_text_const_to_data_const
     archive = out / 'libNativeLegacyDisplay.late.a'
     archive.unlink(missing_ok=True)
+    cb_bridge_obj = None
+    cb_bridge_src = out / 'c_ptrauth_bridges_legacy.c'
+    if cb_bridge_src.is_file() and cb_bridge_src.stat().st_size:
+        cb_bridge_obj = out / 'c_ptrauth_bridges_legacy.o'
+        sheng_pkg_inc = ws_root / 'checkouts/UniXNU-sheng/package'
+        compile_c(cb_bridge_src, cb_bridge_obj, ('-I', str(sheng_pkg_inc)))
     archive_objs = [
         disp_late, out / 'original-bindings.o', out / 'original-addresses.o',
         out / 'IcelandLegacyDisplayProbe.o', out / 'IcelandDpuDirect.o', out / 'LegacyDisplaySupport27.o', gop_late,
@@ -805,6 +831,7 @@ extern "C" int opd_ufs_probe_gear(char *out, size_t out_sz) {
         aes_late, out / 'aes-bindings.o', out / 'aes-addresses.o', out / 'SoftwareAesProbe.o',
         eth_late, eth_out / 'eth-bindings.o', eth_out / 'eth-addresses.o',
         soft_gpu_obj,
+        *([cb_bridge_obj] if cb_bridge_obj else []),
         *touch_objs,
         *usb_objs,
         *audio_objs,
