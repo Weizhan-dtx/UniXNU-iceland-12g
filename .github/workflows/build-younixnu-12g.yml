@@ -222,7 +222,7 @@ jobs:
           ls -lh out/uni_iceland-macos27/global__reference/kernel/obj/ out/uni_iceland-macos27/global__reference/dtb/
 
       - name: Archive kernel and DTB intermediate outputs
-        if: success()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: yn-kernel-dtb
@@ -300,7 +300,7 @@ jobs:
           cat "$METAL_OUT/NativeAdrenoMetal.cdhash"
 
       - name: Archive NativeMetal bundle intermediate outputs
-        if: success()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: yn-metal-bundle
@@ -350,7 +350,24 @@ jobs:
         run: |
           set +e
           mkdir -p "$RUNNER_TEMP/fail-logs"
-          find "$WS_DIR" -path "$WS_DIR/external/unixnu-iceland/evidence" -prune -o -name "*.log" -type f 2>/dev/null | head -100 | while read f; do
+          LOG_DIR="$WS_DIR/out/uni_iceland-macos27/global__reference/kernel/logs"
+          ls -la "$LOG_DIR" || true
+          cp "$LOG_DIR"/*.log "$RUNNER_TEMP/fail-logs/" 2>/dev/null || true
+          for lf in kernel-link.log prelink.log ipsw-kernelcache.log kernel-bootstrap.log; do
+            if [ -f "$LOG_DIR/$lf" ]; then
+              echo "===== KEY LINES OF $lf ====="
+              grep -n -E -i "Undefined symbols|referenced from|duplicate symbol|error:|ld: |not found|SystemExit|Traceback|missing|failed" "$LOG_DIR/$lf" | head -250
+              echo "===== LAST 80 LINES OF $lf ====="
+              tail -n 80 "$LOG_DIR/$lf"
+            fi
+          done
+          for f in $(find "$WS_DIR/out" -name "archive-*.log" -type f 2>/dev/null); do
+            if grep -q -E -i "error:|fatal error|FAILED|SystemExit|Traceback" "$f"; then
+              echo "===== ERRORS IN $f ====="
+              grep -n -E -i "error:|fatal error|FAILED|SystemExit|Traceback" "$f" | head -40
+            fi
+          done
+          find "$WS_DIR" -path "$WS_DIR/external/unixnu-iceland/evidence" -prune -o -name "*.log" -type f 2>/dev/null | head -80 | while read f; do
             cp "$f" "$RUNNER_TEMP/fail-logs/$(echo "$f" | md5sum | cut -c1-8)_$(basename "$f")" 2>/dev/null
           done
           ls -la "$RUNNER_TEMP/fail-logs"
