@@ -221,7 +221,26 @@ def main():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, dst)
                 print("  filled missing Ath12k tool file:", rel, flush=True)
-    # Remove leftover broken symlinks in out/ from previous runs, then run prepare in real dir
+    # Pre-checkout EXACT locked commits into sparse deps dirs (branch refs like releng/15.1 move over time!)
+    lock = json.loads((ath_mod / "tools/source-lock.json").read_text(encoding="utf-8"))
+    (ath_mod / "deps").mkdir(exist_ok=True)
+    for name in ("linux", "freebsd"):
+        src = lock[name]
+        dest = ath_mod / "deps" / name
+        if dest.exists():
+            shutil.rmtree(dest)
+        dest.mkdir(parents=True, exist_ok=True)
+        run(["git", "init", "-q"], cwd=dest)
+        run(["git", "sparse-checkout", "init", "--cone"], cwd=dest)
+        run(["git", "remote", "add", "origin", src["url"]], cwd=dest)
+        r_fetch = subprocess.run(["git", "fetch", "-q", "--depth", "1", "--filter=blob:none", "--no-tags", "origin", src["commit"]],
+                                 cwd=str(dest), capture_output=True, text=True)
+        if r_fetch.returncode != 0:
+            print(f"  direct commit fetch for {name} failed ({r_fetch.stderr[:120]}), fetching ref {src['ref']}...", flush=True)
+            run(["git", "fetch", "-q", "--depth", "1", "--no-tags", "origin", src["ref"]], cwd=dest)
+        run(["git", "checkout", "-q", "--detach", src["commit"]], cwd=dest)
+        print(f"  {name}: checked out locked commit {src['commit']}", flush=True)
+
     run(["python3", "tools/fetch-sources.py"], cwd=ath_mod)
     run(["bash", "tools/prepare.sh"], cwd=ath_mod)
     assert (ath_mod / "out/ath12k-src").is_dir(), "out/ath12k-src missing"
