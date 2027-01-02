@@ -332,6 +332,20 @@ jobs:
           mkdir -p "$RUNNER_TEMP/mesa-x"
           tar -xzf "$RUNNER_TEMP/mesa-$MESA_SHA.tar.gz" -C "$RUNNER_TEMP/mesa-x"
           mv "$RUNNER_TEMP/mesa-x/mesa-$MESA_SHA" "$MESA_SRC"
+          # On Mach-O targets, -fvisibility=hidden makes internal static-lib functions local (non-N_EXT).
+          # Make symbols externally visible for static linking into the single bundle (dead_strip + strip -x still apply).
+          python3 - "$MESA_SRC" <<'PY'
+          import sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          changed = []
+          for mb in root.rglob("meson.build"):
+              t = mb.read_text(encoding="utf-8")
+              if "gnu_symbol_visibility : 'hidden'" in t:
+                  mb.write_text(t.replace("gnu_symbol_visibility : 'hidden'", "gnu_symbol_visibility : 'default'"), encoding="utf-8")
+                  changed.append(str(mb.relative_to(root)))
+          print("Mesa meson.build visibility 'hidden'->'default' patched files:", len(changed), changed[:12])
+          PY
           (cd "$MESA_SRC" && meson subprojects download || true)
           python3 "$GITHUB_WORKSPACE/tools/build_mesa_ir3_macos27.py" \
             --mesa-src "$MESA_SRC" --out "$MESA_OUT" \
