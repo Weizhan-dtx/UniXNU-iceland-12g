@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 240
     env:
       UNIXNU_TOOLCHAIN: /opt/unixnu-linux
-      WS_DIR: ${{ runner.temp }}/yn-ws
+      WS_DIR: /tmp/yn-ws
     steps:
       - name: Free disk space
         shell: bash
