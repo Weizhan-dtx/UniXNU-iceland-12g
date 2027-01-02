@@ -152,10 +152,16 @@ jobs:
 
       - name: Prepare unit firmware inputs (inputs/gpu-fw, inputs/touch-fw)
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$WS_DIR/inputs/gpu-fw" "$WS_DIR/inputs/touch-fw" "$RUNNER_TEMP/fw-v1" "$RUNNER_TEMP/fw-v1-x"
-          gh release download firmware-v1 --repo "$GITHUB_REPOSITORY" --pattern opd2513-firmware.tar.gz --dir "$RUNNER_TEMP/fw-v1"
+          # Use direct release asset URL (redirects to CDN, never hits unauthenticated REST API rate limit)
+          curl -fL --retry 5 --retry-all-errors --retry-delay 3 \
+            -o "$RUNNER_TEMP/fw-v1/opd2513-firmware.tar.gz" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/firmware-v1/opd2513-firmware.tar.gz"
           tar -xzf "$RUNNER_TEMP/fw-v1/opd2513-firmware.tar.gz" -C "$RUNNER_TEMP/fw-v1-x"
           python3 - <<'PY'
           import os, shutil
@@ -229,6 +235,8 @@ jobs:
           path: |
             ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/kernel/obj/kernel.macho
             ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/kernel/obj/kernel.map.json
+            ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/kernel/obj/kernel.json
+            ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/kernel/obj/kernel.failed.json
             ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/dtb/*.adt
             ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/kernel/legacy-tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
           if-no-files-found: warn
@@ -311,10 +319,17 @@ jobs:
 
       - name: Assemble L5 RAM-boot image
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/base-dl"
-          gh release download younixnu-base-assets --repo "$GITHUB_REPOSITORY" --pattern base-v13-boot.img --dir "$RUNNER_TEMP/base-dl"
+          # Direct release asset URL + pinned SHA-256 (avoids unauthenticated REST API rate limit)
+          curl -fL --retry 5 --retry-all-errors --retry-delay 3 \
+            -o "$RUNNER_TEMP/base-dl/base-v13-boot.img" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/younixnu-base-assets/base-v13-boot.img"
+          echo "9188b895e0aaa0d126d6bad8cd61cf13ac737f86102f470e8989e159db1ec03b  $RUNNER_TEMP/base-dl/base-v13-boot.img" | sha256sum -c -
           OUT_DIR="$WS_DIR/out/uni_iceland-macos27/global__reference"
           ADT_FILE="$OUT_DIR/dtb/device-tree.normalized.adt"
           [ -f "$ADT_FILE" ] || ADT_FILE="$OUT_DIR/dtb/device-tree.adt"
