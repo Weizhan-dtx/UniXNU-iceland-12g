@@ -28,7 +28,7 @@ uint32_t iceland_dpu_activity_seq(void) __attribute__((weak_import));
 uint32_t iceland_dpu_dfps_hz(void) __attribute__((weak_import));
 int iceland_dpu_dfps_idle_set(bool enterIdle) __attribute__((weak_import));
 int iceland_dpu_dfps_vfp_step(bool enterIdle) __attribute__((weak_import));
-volatile uint32_t iceland_thermal_unlock = 0u;
+volatile uint32_t iceland_thermal_unlock = 1u; // author Mode 3 couples thermal-unlock=1 (hardware hard limits still apply)
 volatile uint32_t iceland_perf_mode = 3u; // default Mode 3 Extreme (author's 4.608GHz+1200MHz tuned profile; override via iceland-perf-mode=0..3)
 volatile uint32_t iceland_vsync_pace_hz = 0u; // 0=省电(PowerSave), 1=均衡(Balanced), 2=性能(Performance), 3=极致(Extreme)
 void iceland_power_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
