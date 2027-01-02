@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# SM8850P SoC patch required before manifest OS patches (macos27.toml).
+# sm8850-smp-mpidr24.patch is omitted because UCK commit 45500b36 already includes it.
+
+schema_version = 1
+device = "iceland"
+xnu = "xnu-12377"
+
+[[patch]]
+file = "sm8850-platform-power-hook.patch"
+sha256 = "c29aa89c9ace1bcbb9d6820686b6ef1dd231f408273b7f76e3c15c47d79a5e86"
+reason = "Required before macos27.toml OS patch stack for SM8850P platform power hook."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate when UniXNU-sm8850-common drops sm8850-smp-mpidr24.patch or UCK integrates the hook."
+origin = "UniXNU-sm8850-common:patches/xnu-12377/sm8850-platform-power-hook.patch@8ceeee20a1dcbd5d0d148c7148f51c28b6bb2bad"

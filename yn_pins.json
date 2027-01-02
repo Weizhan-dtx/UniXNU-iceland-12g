@@ -1,0 +1,10 @@
+{
+  "younixnu_build": "49ece72b5be466823030396a371de112b147a002",
+  "younixnu_kernel_common": "829e086c13e38e1e62c42f493cbaf04dc31a3930",
+  "sm8850_common": "8ceeee20a1dcbd5d0d148c7148f51c28b6bb2bad",
+  "younixnu_build_latest": "fe23ba0a48a0d6959f9556fd0856dec7be093f79",
+  "younixnu_kernel_common_latest": "7e8e5f32ac5f8d8ffbf493637c4a5f5790109df2",
+  "unixnu": "042e974199c8ca7f9af467aee1d818d1f9a3bbd5",
+  "ath12k_module": "247804bdb864f8ac7c7f3f105ed00954ebaae171",
+  "native_metal_base": "5620c1960cfd2d2fb6588a87cbf409ea61e52134"
+}

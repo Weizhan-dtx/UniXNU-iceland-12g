@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+schema_version = 1
+
+[device]
+codename = "iceland"
+vendor = "oneplus"
+soc = "SM8850P"
+arch = "arm64e"
+page_size = 4096
+platform_path = "hardware/qcom/sm8850"
+display_name = "OnePlus Pad 3 Pro"
+
+[hardware]
+dts_entry = "dts/iceland.dts"
+dts_include_dirs = ["dts", "hardware/qcom/sm8850/dts"]
+
+[components]
+platform = ["ArmDTPlatform", "ArmCpu"]
+
+[provenance]
+license_status = "BSD-2-Clause-Patent (top-level LICENSE; imported DTS and XNU patches retain original licenses)"
+upstream_origin = "local:UniXNU-iceland (OPD2513 / OP6547L1)"
+notes = "SM8850P common pinned at 8ceeee20a1dcbd5d0d148c7148f51c28b6bb2bad. Active kernel uses VM16K (4 KiB hw pages + -DICELAND_VM16K=1 + 2-bank 15 GiB RAM adoption + FEAT_SSBS2 default)."

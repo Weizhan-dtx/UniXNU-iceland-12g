@@ -1,0 +1,290 @@
+name: build-younixnu-12g
+on:
+  workflow_dispatch:
+    inputs:
+      auto_reboot:
+        description: 'Seconds before auto reboot to Android during RAM boot test'
+        required: false
+        default: '360'
+
+permissions:
+  contents: write
+
+jobs:
+  sdk:
+    name: Export macOS SDK tarball
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - name: Locate MacOSX SDK and pack tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK=""
+          # Pick highest MacOSX26.x sdk available (prefer >= 26.1)
+          BEST=$(ls -d /Applications/Xcode*.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX*.sdk /Library/Developer/CommandLineTools/SDKs/MacOSX*.sdk 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$BEST" ] && [ -d "$BEST" ]; then
+            SDK="$BEST"
+          else
+            SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          fi
+          echo "Selected SDK: $SDK"
+          test -d "$SDK"
+          tar -czf "$RUNNER_TEMP/macosx-sdk.tar.gz" -C "$(dirname "$SDK")" "$(basename "$SDK")"
+          ls -lh "$RUNNER_TEMP/macosx-sdk.tar.gz"
+      - name: Upload SDK tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: macosx-sdk-tar
+          path: ${{ runner.temp }}/macosx-sdk.tar.gz
+          if-no-files-found: error
+
+  build:
+    name: Build YouNiXNU kernel + drivers + Metal + L5 image on Linux
+    runs-on: ubuntu-24.04
+    needs: sdk
+    timeout-minutes: 240
+    env:
+      UNIXNU_TOOLCHAIN: /opt/unixnu-linux
+      WS_DIR: ${{ runner.temp }}/yn-ws
+    steps:
+      - name: Free disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/microsoft /usr/local/share/boost /opt/google/chrome || true
+          df -h /
+
+      - name: Checkout branch
+        uses: actions/checkout@v4
+
+      - name: Download macosx-sdk-tar artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: macosx-sdk-tar
+          path: ${{ runner.temp }}/sdk-dl
+
+      - name: Unpack MacOSX SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -la "$RUNNER_TEMP/sdk-dl"
+          mkdir -p "$RUNNER_TEMP/sdk-x"
+          tar -xzf "$RUNNER_TEMP/sdk-dl/macosx-sdk.tar.gz" -C "$RUNNER_TEMP/sdk-x"
+          SDK_DIR=$(find "$RUNNER_TEMP/sdk-x" -maxdepth 1 -name "MacOSX*.sdk" -type d | head -n 1)
+          test -n "$SDK_DIR" -a -d "$SDK_DIR"
+          echo "Unpacked SDK at: $SDK_DIR"
+          echo "ICELAND_MACOS_SDK=$SDK_DIR" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Prepare toolchain cache dir
+        shell: bash
+        run: |
+          sudo mkdir -p /opt/unixnu-linux
+          sudo chown -R "$(id -u):$(id -g)" /opt/unixnu-linux
+
+      - name: Restore /opt/unixnu-linux cache
+        uses: actions/cache@v4
+        with:
+          path: /opt/unixnu-linux
+          key: unixnu-tc-linux-llvm58c46bae-cctools1030.6.3-v1
+          restore-keys: |
+            unixnu-tc-linux-llvm58c46bae-
+
+      - name: Fetch pinned UniXNU scripts and build cross toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/unixnu-core"
+          git -C "$RUNNER_TEMP/unixnu-core" init -q
+          git -C "$RUNNER_TEMP/unixnu-core" remote add origin https://github.com/UniXNU/UniXNU.git
+          UREF=$(python3 -c "import json; print(json.load(open('yn_pins.json'))['unixnu'])")
+          git -C "$RUNNER_TEMP/unixnu-core" fetch -q --depth 1 origin "$UREF"
+          git -C "$RUNNER_TEMP/unixnu-core" checkout -q --detach FETCH_HEAD
+          TC_SCRIPT="$RUNNER_TEMP/unixnu-core/scripts/linux/setup-toolchain.py"
+          LLVM_CFG=$(command -v llvm-config || command -v llvm-config-18 || true)
+          echo "Using host llvm-config: $LLVM_CFG"
+          sudo env PATH="$PATH" TMPDIR=/var/tmp python3 "$TC_SCRIPT" /opt/unixnu-linux --package-manager apt --llvm-config "$LLVM_CFG" -j "$(nproc)"
+          sudo chown -R "$(id -u):$(id -g)" /opt/unixnu-linux
+          # Verify critical cross tools
+          ls -la /opt/unixnu-linux/llvm/bin/clang /opt/unixnu-linux/CommandLineTools/usr/bin/ld /opt/unixnu-linux/CommandLineTools/usr/bin/iig 2>/dev/null || ls -la /opt/unixnu-linux/XcodeDefault.xctoolchain/usr/bin/iig
+          ls -la /usr/bin/xcrun /usr/bin/plutil /usr/bin/codesign
+
+      - name: Install host LLVM objcopy, lld, meson and Rust target
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y llvm lld python3-mako python3-yaml patchelf file
+          OBJCOPY_BIN=$(command -v llvm-objcopy || command -v llvm-objcopy-18)
+          LD64_LLD_BIN=$(command -v ld64.lld || command -v ld64.lld-18)
+          echo "OBJCOPY_BIN=$OBJCOPY_BIN" >> "$GITHUB_ENV"
+          echo "LD64_LLD_BIN=$LD64_LLD_BIN" >> "$GITHUB_ENV"
+          sudo python3 -m pip install --break-system-packages --upgrade "meson>=1.5" mako
+          # Rust toolchain with aarch64-apple-darwin target
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin --toolchain stable
+          rustc --version
+          cargo --version
+
+      - name: Assemble YouNiXNU workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -X utf8 ci-12g/assemble_ws.py --repo "$GITHUB_WORKSPACE" --ws "$WS_DIR"
+
+      - name: Build kernel (m dtb && m kernel)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$WS_DIR"
+          export UNIXNU_TOOLCHAIN=/opt/unixnu-linux
+          export CLT_PREFIX="$UNIXNU_TOOLCHAIN/CommandLineTools/usr"
+          export XCTOOLCHAIN_PREFIX="$UNIXNU_TOOLCHAIN/XcodeDefault.xctoolchain/usr"
+          export PATH="$HOME/.cargo/bin:$CLT_PREFIX/bin:$XCTOOLCHAIN_PREFIX/bin:$UNIXNU_TOOLCHAIN/bin:$UNIXNU_TOOLCHAIN/llvm/bin:$PATH"
+          export IIG="$XCTOOLCHAIN_PREFIX/bin/iig"
+          export DARWIN_TRIPLE=arm64e-apple-ios27.0
+          export UNIXNU_SDK_VERSION=27.0
+          export CROSS_CLANG="$UNIXNU_TOOLCHAIN/llvm/bin/clang"
+          export CROSS_EXTRA_FLAGS="-fptrauth-function-pointer-type-discrimination -mllvm -disable-atexit-based-global-dtor-lowering"
+          export CCC_OVERRIDE_OPTIONS="# +-Wno-missing-designated-field-initializers +-Wno-unused-but-set-global"
+          unset ICELAND_ATH12K_OBJS_DIR
+          source build/envsetup.sh
+          lunch uni_iceland-macos27
+          m -j"$(nproc)" dtb
+          m -j"$(nproc)" kernel
+          ls -lh out/uni_iceland-macos27/global__reference/kernel/obj/ out/uni_iceland-macos27/global__reference/dtb/
+
+      - name: Build Mesa IR3 libs and cross-compile NativeAdrenoMetal.bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$WS_DIR"
+          export UNIXNU_TOOLCHAIN=/opt/unixnu-linux
+          export CLT_PREFIX="$UNIXNU_TOOLCHAIN/CommandLineTools/usr"
+          export XCTOOLCHAIN_PREFIX="$UNIXNU_TOOLCHAIN/XcodeDefault.xctoolchain/usr"
+          export PATH="$HOME/.cargo/bin:$UNIXNU_TOOLCHAIN/llvm/bin:$CLT_PREFIX/bin:$XCTOOLCHAIN_PREFIX/bin:$UNIXNU_TOOLCHAIN/bin:$PATH"
+          export ICELAND_MACOS_SDK
+          # 1. NativeMetal source = pinned 5620c196 base + public repo overlay
+          NM_DIR="$RUNNER_TEMP/NativeMetal-src"
+          git clone --no-tags --no-checkout --quiet https://github.com/zhangxucheng018/NativeMetal.git "$NM_DIR"
+          git -C "$NM_DIR" checkout -q --detach "$(python3 -c "import json; print(json.load(open('$GITHUB_WORKSPACE/yn_pins.json'))['native_metal_base'])")"
+          python3 - <<'PY'
+          import os, shutil
+          from pathlib import Path
+          ws = Path(os.environ["WS_DIR"])
+          nm = Path(os.environ["RUNNER_TEMP"]) / "NativeMetal-src"
+          pub = ws / "external/drivers/NativeMetal"
+          for sub in ("cpp", "objc", "rust", "schema"):
+              s = pub / sub
+              if s.is_dir():
+                  for f in s.rglob("*"):
+                      if f.is_file():
+                          dst = nm / f.relative_to(pub)
+                          dst.parent.mkdir(parents=True, exist_ok=True)
+                          shutil.copyfile(f, dst)
+          # Mesa 85fda3b lacks nir_lower_small_const_arrays (same omission as NativeMetal main)
+          ir3 = nm / "cpp/air-to-nir/src/ir3_pipeline.cpp"
+          t = ir3.read_text(encoding="utf-8")
+          if "nir_lower_small_const_arrays" in t:
+              t = t.replace("nir_lower_small_const_arrays(nir, 16);",
+                            "/* nir_lower_small_const_arrays omitted for Mesa 85fda3b compatibility (matches NativeMetal main) */")
+              ir3.write_text(t, encoding="utf-8")
+          assert "nir_lower_small_const_arrays(nir" not in ir3.read_text(encoding="utf-8")
+          assert (nm / "objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm").is_file()
+          print("NativeMetal source prepared with public overlay")
+          PY
+
+          # 2. Mesa source + IR3 static libraries
+          MESA_SRC="$RUNNER_TEMP/mesa-src"
+          MESA_OUT="$RUNNER_TEMP/mesa-ir3-build"
+          git clone --no-tags --no-checkout --quiet https://github.com/Mesa3D/mesa.git "$MESA_SRC"
+          git -C "$MESA_SRC" checkout -q --detach 85fda3b36405bcaea8bffc64aa4f2651dc90770d
+          (cd "$MESA_SRC" && meson subprojects download || true)
+          python3 "$GITHUB_WORKSPACE/tools/build_mesa_ir3_macos27.py" \
+            --mesa-src "$MESA_SRC" --out "$MESA_OUT" \
+            --toolchain "$UNIXNU_TOOLCHAIN" --sdk "$ICELAND_MACOS_SDK" \
+            --ar "$(command -v llvm-ar || command -v llvm-ar-18)" --ld64-lld "$LD64_LLD_BIN" \
+            --meson "$(command -v meson)" --ninja "$(command -v ninja)"
+
+          # 3. Build & sign bundle
+          METAL_OUT="$RUNNER_TEMP/nativemetal-out"
+          python3 "$GITHUB_WORKSPACE/tools/build_nativemetal_bundle.py" \
+            --nm-root "$NM_DIR" --unixnu-root "$WS_DIR/external/unixnu" \
+            --mesa-src "$MESA_SRC" --mesa-build "$MESA_OUT/build" \
+            --sdk "$ICELAND_MACOS_SDK" --toolchain "$UNIXNU_TOOLCHAIN" \
+            --out "$METAL_OUT" --jobs "$(nproc)" \
+            --objcopy "$OBJCOPY_BIN" --ld64-lld "$LD64_LLD_BIN"
+          ls -laR "$METAL_OUT/NativeAdrenoMetal.bundle"
+          cat "$METAL_OUT/NativeAdrenoMetal.cdhash"
+
+      - name: Assemble L5 RAM-boot image
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/base-dl"
+          gh release download younixnu-base-assets --repo "$GITHUB_REPOSITORY" --pattern base-v13-boot.img --dir "$RUNNER_TEMP/base-dl"
+          OUT_DIR="$WS_DIR/out/uni_iceland-macos27/global__reference"
+          ADT_FILE="$OUT_DIR/dtb/device-tree.normalized.adt"
+          [ -f "$ADT_FILE" ] || ADT_FILE="$OUT_DIR/dtb/device-tree.adt"
+          ls -la "$OUT_DIR/kernel/obj/" "$OUT_DIR/dtb/"
+          python3 -X utf8 "$GITHUB_WORKSPACE/ci-12g/assemble_l5_image.py" \
+            --base-img "$RUNNER_TEMP/base-dl/base-v13-boot.img" \
+            --kernel "$OUT_DIR/kernel/obj/kernel.macho" \
+            --adt "$ADT_FILE" \
+            --metal-dir "$RUNNER_TEMP/nativemetal-out" \
+            --fw-b64-dir "$GITHUB_WORKSPACE/ci-12g/fw-b64" \
+            --scripts-root "$WS_DIR/external/unixnu/scripts" \
+            --board-toml "$GITHUB_WORKSPACE/device/oneplus/iceland/BoardConfig.toml" \
+            --auto-reboot "${{ inputs.auto_reboot || '360' }}" \
+            --out "$RUNNER_TEMP/boot-younixnu-12g.img"
+
+      - name: Upload L5 image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-younixnu-12g
+          path: ${{ runner.temp }}/boot-younixnu-12g.img
+          if-no-files-found: error
+
+      - name: Publish release
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="younixnu-12g-${{ github.run_number }}"
+          gh release create "$TAG" "$RUNNER_TEMP/boot-younixnu-12g.img" --repo "$GITHUB_REPOSITORY" --title "YouNiXNU 12G v0.5 build $TAG" --notes "Pure RAM-boot L5 image. Build kernel+14 drivers+NativeMetal from YouNiXNU v0.5 public source with 12GB/256GB board adaptations. Test ONLY with fastboot boot." --target "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Collect build failure logs
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/fail-logs"
+          find "$WS_DIR" -name "*.log" -type f 2>/dev/null | head -100 | while read f; do
+            cp "$f" "$RUNNER_TEMP/fail-logs/$(echo "$f" | md5sum | cut -c1-8)_$(basename "$f")" 2>/dev/null
+          done
+          ls -la "$RUNNER_TEMP/fail-logs"
+          echo "=== ALL BUILD LOGS ERROR LINES ==="
+          grep -rn -i -E "error:|fatal error|undefined symbol|ld: |FAILED|Traceback|SystemExit" "$RUNNER_TEMP/fail-logs" 2>/dev/null | head -120
+          for f in "$RUNNER_TEMP/fail-logs"/*; do
+            [ -f "$f" ] || continue
+            echo "===== TAIL OF $f ====="
+            tail -n 60 "$f"
+          done
+      - name: Upload failure logs artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-failure-logs
+          path: ${{ runner.temp }}/fail-logs
+          if-no-files-found: ignore

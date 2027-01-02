@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Ordered device-private XNU patch series for OnePlus Pad 3 Pro (iceland).
+
+schema_version = 1
+device = "iceland"
+xnu = "xnu-12377"
+
+[[patch]]
+file = "iceland-board-ufs-pac.patch"
+sha256 = "328c0f60218e9ad375d1f3f9d6d80943ecd955ef8e14058975aa24841115ee80"
+reason = "OPD2513 board init, UFS and PAC support."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-board-ufs-pac.patch"
+
+[[patch]]
+file = "iceland-4k-39bit-va.patch"
+sha256 = "0f21bf8543679b32b83ce6e4975cfdb970a34aa3dcd7efa26193c9aef2b51c07"
+reason = "4 KiB hardware page / 39-bit VA layout support (rebased cleanly onto UCK + macos27.toml)."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-4k-39bit-va.patch"
+
+[[patch]]
+file = "iceland-early-panic-diag.patch"
+sha256 = "b385fd0e59bb90df081bca4309c772767780886bcc002ef066a7c9cd43cfc9e7"
+reason = "Early panic diagnostic logging on OPD2513."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-early-panic-diag.patch"
+
+[[patch]]
+file = "iceland-darwin26-lockdown-sysctl.patch"
+sha256 = "5aca57ebff78f8fe74d34202bec2b41d5d222889b25d5fc01cdfc52c8cd0dc4b"
+reason = "Darwin 26 lockdown sysctl compatibility."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-darwin26-lockdown-sysctl.patch"
+
+[[patch]]
+file = "iceland-block-descriptor-pac.patch"
+sha256 = "aed3dbcab81f9b8271bdd845a329f8446a011d9f91c57300daef010a3e259acb"
+reason = "PAC handling for block descriptors on SM8850P."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-block-descriptor-pac.patch"
+
+[[patch]]
+file = "iceland-arm64e-ptmf-workloop.patch"
+sha256 = "134a75b3052e272fd543fb506aca9ef002e7cd2ee7233887c2e9738ed97f91a1"
+reason = "arm64e PTMF fix for IOServicePM.cpp and IOWorkLoop.cpp (UCK 0af9980b only whitelisted IOInterruptEventSource/AppleUSBRequestCompleter, dropping IOPMPowerStateQueue and blocking sleep)."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-arm64e-ptmf-workloop.patch"
+
+[[patch]]
+file = "iceland-ufs-part-read.patch"
+sha256 = "e8b0549a83ea6943763da3309b85007a6ee66d12ce5bac8d445283f9509ec6a1"
+reason = "UFS partition read helper."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-ufs-part-read.patch"
+
+[[patch]]
+file = "iceland-wifi-dma-normal-nc.patch"
+sha256 = "183dc9ecc1b843cef976b071e8ed08405b823b43ca8098a6c6296601e3b2ab31"
+reason = "Normal-NC mapping for Wi-Fi DMA arena."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-wifi-dma-normal-nc.patch"
+
+[[patch]]
+file = "iceland-platform-sleep.patch"
+sha256 = "4c3e021209754db3b5905984b0a2ab403ba74fd51c0a9d1f273fa517f3947005"
+reason = "SM8850P platform sleep/s2idle integration."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-platform-sleep.patch"
+
+[[patch]]
+file = "iceland-dynamic-unixnu-gpt.patch"
+sha256 = "7685df7459c30b5c8e1c6353058715101bcc4d357c31e7d41c86dcd7db4d23d8"
+reason = "Dynamic GPT lookup for unixnu partition."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-dynamic-unixnu-gpt.patch"
+
+[[patch]]
+file = "iceland-bootb-switch.patch"
+sha256 = "0c6bc3818ffcaff28298118a4fb7ae9f4f2a89d0a2fc6c52fbb6702d5bb43fd9"
+reason = "Optional boot_b switch helper."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-bootb-switch.patch"
+
+[[patch]]
+file = "iceland-pm-lowpowermode.patch"
+sha256 = "a40bba8909862bf086d45c5747a55abfcdda9c9b3ca35e67e43679e0cab77706"
+reason = "Low-power mode PM integration."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-pm-lowpowermode.patch"
+
+[[patch]]
+file = "iceland-shutdown-watchdog.patch"
+sha256 = "8634ea02673f7ae047becb1c5907b6b5300849dcba1f6360e25d3e85ed554ed9"
+reason = "Shutdown watchdog guard for OPD2513."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-shutdown-watchdog.patch"
+
+[[patch]]
+file = "iceland-edge-prefer-p-cluster.patch"
+sha256 = "b282dddd98b493ed924085c40ce1fa23f92966cbfc468e69322db48ab20cc57e"
+reason = "Prefer Oryon P-cluster for armcpu-edge threads."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-edge-prefer-p-cluster.patch"
+
+[[patch]]
+file = "iceland-armv8-crypto-ext.patch"
+sha256 = "ec03af608c548f13d248423f85814df574ff28d8baf2fc5148e5e21ff502a373"
+reason = "Define __ARM_V8_CRYPTO_EXTENSIONS__ in BCM2837.h (commpage.c already in UCK 76f15aa7)."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-armv8-crypto-ext.patch"
+
+[[patch]]
+file = "iceland-vm16k.patch"
+sha256 = "6a16e09f00d2c0fda558de861f5b0dac82925c61593408fc1fee14d646667140"
+reason = "VM16K logical 16 KiB pages over 4 KiB hardware pages (rebased onto cshash-timebase-fixup-revalidation.patch)."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-vm16k.patch"
+
+[[patch]]
+file = "iceland-vm16k-2bank-15gb.patch"
+sha256 = "13c9a711557e5af6493f33d2c36a2a579c6cad4672ce81d545ebdf410e3dcf18"
+reason = "Two-bank arm_vm_outside adoption (~15 GiB RAM on OPD2513) rebased onto UCK + macos27.toml."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-vm16k-2bank-15gb.patch"
+
+[[patch]]
+file = "iceland-ssbs2-default.patch"
+sha256 = "899def27537e394a9d66c43d5cb4f201b48d80fc3f0a6551d0726ebed68c1707"
+reason = "Enable FEAT_SSBS2 defaults for SM8850P Oryon Gen 3 in EL0 and EL1."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "UniXNU-iceland:patches/xnu-12377/iceland-ssbs2-default.patch"
+
+[[patch]]
+file = "iceland-ufs-mq.patch"
+sha256 = "ee3b725bb5bd90fb319d54d4630ba8103bc4f89cb13ebe86bec742985b4077cf"
+reason = "SM8850P UFS 4.1 Multi-Queue, IRQ, coherence probe, and gear probe helpers in pe_kprintf.c required by IcelandSourceStorage."
+owner = "zhangxucheng018"
+review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
+origin = "legacy-xnu-work:pexpert/arm/pe_kprintf.c"

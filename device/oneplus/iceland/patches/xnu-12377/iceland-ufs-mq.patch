@@ -1,0 +1,746 @@
+diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
+--- a/pexpert/arm/pe_kprintf.c
++++ b/pexpert/arm/pe_kprintf.c
+@@ -227,6 +227,7 @@
+ #define OPD_REG_CAP           0x00
+ #define OPD_REG_VER           0x08
+ #define OPD_REG_IS            0x20
++#define OPD_REG_IE            0x24
+ #define OPD_REG_HCS           0x30
+ #define OPD_REG_HCE           0x34
+ #define OPD_REG_UTRLBA        0x50
+@@ -245,6 +246,7 @@
+ #define OPD_IS_UHXS           (1U << 5)
+ #define OPD_IS_UHES           (1U << 6)
+ #define OPD_IS_UCCS           (1U << 10)
++#define OPD_UIC_DME_GET       0x01U
+ #define OPD_UIC_HIBER_EXIT    0x18U
+ #define OPD_WLUN_UFS_DEVICE   0xD0U
+ 
+@@ -253,7 +255,11 @@
+ #define OPD_LOG_MAX_SECTORS   2048ULL
+ #define OPD_RAWDUMP_LAST_LBA  115271ULL
+ #define OPD_UNIXNU_MIN_SECTORS (32ULL * 262144ULL) /* >= 32 GiB floor for 12+256 (84 GiB unixnu) */
+-#define OPD_MAX_XFER_SECS     28U  /* 112 KiB per SCSI command */
++#define OPD_MAX_XFER_SECS     28U  /* 112 KiB per SCSI command (early/panic fixed 0x82900000 path) */
++#define OPD_FAST_MAX_SECS     256U /* 1 MiB per SCSI command (runtime <4 GiB Normal-WB DMA path) */
++#define OPD_MQ_MAX_SLOTS      16U  /* hardware UTRL slots 1..16 (slot 0 reserved for boot/panic/sync) */
++#define OPD_PRDT_CHUNK_BYTES  262144U /* 256 KiB per PRDT entry (JESD223E DBC max 0x3FFFF) */
++#define OPD_PRDT_MAX_ENTRIES  192U /* UCD[1024..4095] = 3072 B = 192 * 16 B */
+ #define OPD_RING_SIZE         (512U * 1024U)
+ 
+ struct __attribute__((packed)) opd2513_log_header {
+@@ -280,6 +286,20 @@
+ static vm_offset_t opd_ufshc = 0;
+ static vm_offset_t opd_dma_va = 0;
+ static vm_offset_t opd_guard_va = 0;
++static uint8_t *opd_fast_va = NULL;
++static uint64_t opd_fast_pa = 0;
++static uint32_t opd_fast_max_secs = 0;
++static uint8_t *opd_mq_ucd_va = NULL;
++static uint64_t opd_mq_ucd_pa = 0;
++static uint8_t *opd_mq_slot_va[OPD_MQ_MAX_SLOTS];
++static uint64_t opd_mq_slot_pa[OPD_MQ_MAX_SLOTS];
++static uint32_t opd_mq_slots = 0;
++static uint32_t opd_mq_slot_secs = 0;
++static volatile uint32_t opd_mq_inflight = 0;
++static volatile int opd_mq_irq_enabled = 0;
++static volatile int opd_mq_coherent = 0;
++static uint32_t opd_mq_irq_empty = 0;
++static void (*opd_mq_wait_cb)(uint32_t slot, uint32_t hw_bit) = NULL;
+ static uint64_t opd_guard_hb = 0;
+ static bool opd_guard_disarmed = false;
+ static bool opd_utrl_configured = false;
+@@ -583,10 +603,34 @@
+ 	}
+ }
+ 
++static inline void
++opd_dcache_clean(const void *va, size_t len)
++{
++	uintptr_t p = (uintptr_t)va & ~63UL;
++	uintptr_t end = ((uintptr_t)va + len + 63UL) & ~63UL;
++	__asm__ volatile("dsb ish" ::: "memory");
++	for (; p < end; p += 64UL) {
++		__asm__ volatile("dc cvac, %0" :: "r"(p) : "memory");
++	}
++	__asm__ volatile("dsb sy" ::: "memory");
++}
++
++static inline void
++opd_dcache_clean_inval(void *va, size_t len)
++{
++	uintptr_t p = (uintptr_t)va & ~63UL;
++	uintptr_t end = ((uintptr_t)va + len + 63UL) & ~63UL;
++	__asm__ volatile("dsb ish" ::: "memory");
++	for (; p < end; p += 64UL) {
++		__asm__ volatile("dc civac, %0" :: "r"(p) : "memory");
++	}
++	__asm__ volatile("dsb sy" ::: "memory");
++}
++
+ static bool
+ opd_write_lba_allowed(uint64_t lba, uint32_t cnt)
+ {
+-	if (cnt == 0 || cnt > OPD_MAX_XFER_SECS) {
++	if (cnt == 0 || cnt > OPD_FAST_MAX_SECS) {
+ 		return false;
+ 	}
+ 	/* Zone A: rawdump first 8 MiB log region */
+@@ -607,7 +651,7 @@
+ }
+ 
+ static int
+-opd_ufs_scsi(uint8_t lun, const uint8_t *cdb, size_t cdb_len, uint32_t dir, uint32_t dma_off, uint32_t data_len)
++opd_ufs_scsi_pa(uint8_t lun, const uint8_t *cdb, size_t cdb_len, uint32_t dir, uint64_t data_pa, uint32_t data_len)
+ {
+ 	if (dir == 1) {
+ 		if (cdb_len < 10 || cdb[0] != 0x2A) {
+@@ -644,7 +688,7 @@
+ 	volatile uint32_t *utrd = (volatile uint32_t *)(opd_dma_va + OPD_DMA_UTRL_OFF);
+ 	volatile uint8_t *ucd = (volatile uint8_t *)(opd_dma_va + OPD_DMA_UCD_OFF);
+ 	opd_io_zero((volatile uint8_t *)utrd, 32);
+-	opd_io_zero(ucd, 512 + 512);
++	opd_io_zero(ucd + 512, 32);
+ 
+ 	uint8_t upiu[32];
+ 	bzero(upiu, sizeof(upiu));
+@@ -659,9 +703,9 @@
+ 	if (data_len > 0) {
+ 		volatile uint32_t *prdt = (volatile uint32_t *)(ucd + 1024);
+ 		uint32_t rem = data_len, off = 0;
+-		while (rem > 0 && prdt_cnt < 64U) {
+-			uint32_t chunk = rem > OPD_SECTOR_SIZE ? OPD_SECTOR_SIZE : rem;
+-			uint64_t pa = OPD_DMA_PHYS_BASE + dma_off + off;
++		while (rem > 0 && prdt_cnt < OPD_PRDT_MAX_ENTRIES) {
++			uint32_t chunk = rem > OPD_PRDT_CHUNK_BYTES ? OPD_PRDT_CHUNK_BYTES : rem;
++			uint64_t pa = data_pa + off;
+ 			prdt[prdt_cnt * 4 + 0] = (uint32_t)(pa & 0xFFFFFFFFULL);
+ 			prdt[prdt_cnt * 4 + 1] = (uint32_t)(pa >> 32);
+ 			prdt[prdt_cnt * 4 + 2] = 0;
+@@ -670,6 +714,9 @@
+ 			off += chunk;
+ 			prdt_cnt++;
+ 		}
++		if (rem != 0) {
++			return -4;
++		}
+ 	}
+ 
+ 	uint64_t ucd_pa = OPD_DMA_PHYS_BASE + OPD_DMA_UCD_OFF;
+@@ -683,12 +730,12 @@
+ 
+ 	opd_wr(OPD_REG_IS, OPD_IS_UTRCS);
+ 	opd_wr(OPD_REG_UTRLDBR, 1U);
+-	/* Fast 2us poll for first 1ms (typical UFS 4.1 latency is 30..150us), then 50us up to 2s */
+-	for (unsigned t = 0; t < 500; t++) {
++	/* Fast 1us poll for first 1ms (typical UFS 4.1 latency is 25..150us), then 50us up to 2s */
++	for (unsigned t = 0; t < 1000; t++) {
+ 		if (!(opd_rd(OPD_REG_UTRLDBR) & 1U)) {
+ 			goto done_poll;
+ 		}
+-		opd_udelay(2);
++		opd_udelay(1);
+ 	}
+ 	for (unsigned t = 0; t < 40000; t++) {
+ 		if (!(opd_rd(OPD_REG_UTRLDBR) & 1U)) {
+@@ -712,6 +759,12 @@
+ 	return 0;
+ }
+ 
++static int
++opd_ufs_scsi(uint8_t lun, const uint8_t *cdb, size_t cdb_len, uint32_t dir, uint32_t dma_off, uint32_t data_len)
++{
++	return opd_ufs_scsi_pa(lun, cdb, cdb_len, dir, OPD_DMA_PHYS_BASE + dma_off, data_len);
++}
++
+ static bool
+ opd_ufs_ensure_ready_locked(void)
+ {
+@@ -735,11 +788,16 @@
+ 				opd_udelay(10);
+ 			}
+ 		}
++		opd_io_zero((volatile uint8_t *)(opd_dma_va + OPD_DMA_UTRL_OFF), 32U * 32U);
+ 		opd_wr(OPD_REG_UTRLBA, (uint32_t)(utrl_pa & 0xFFFFFFFFULL));
+ 		opd_wr(OPD_REG_UTRLBAU, (uint32_t)(utrl_pa >> 32));
+ 		opd_wr(OPD_REG_UTRLRSR, 1U);
+ 		opd_udelay(500);
+ 		opd_utrl_configured = true;
++		if (__atomic_load_n(&opd_mq_irq_enabled, __ATOMIC_ACQUIRE)) {
++			opd_wr(OPD_REG_IS, OPD_IS_UTRCS);
++			opd_wr(OPD_REG_IE, OPD_IS_UTRCS);
++		}
+ 
+ 		uint8_t tur[6] = {0};
+ 		int st = opd_ufs_scsi(0, tur, 6, 0, 0, 0);
+@@ -903,7 +961,531 @@
+ 	return opd_gpt_verified;
+ }
+ 
++static int
++opd_ufs_read10_fast(uint64_t lba, uint32_t cnt, void *dst)
++{
++	uint32_t len = cnt * OPD_SECTOR_SIZE;
++	uint8_t cdb[10] = {0};
++	cdb[0] = 0x28;
++	opd_put_be32(cdb + 2, (uint32_t)lba);
++	cdb[7] = (uint8_t)(cnt >> 8);
++	cdb[8] = (uint8_t)(cnt & 0xFF);
++	opd_dcache_clean_inval(opd_fast_va, len);
++	int r = opd_ufs_scsi_pa(0, cdb, 10, 2, opd_fast_pa, len);
++	if (r != 0) {
++		opd_utrl_configured = false;
++		if (opd_ufs_ensure_ready_locked()) {
++			opd_dcache_clean_inval(opd_fast_va, len);
++			r = opd_ufs_scsi_pa(0, cdb, 10, 2, opd_fast_pa, len);
++		}
++	}
++	if (r == 0) {
++		opd_dcache_clean_inval(opd_fast_va, len);
++		if (dst != (void *)opd_fast_va) {
++			bcopy(opd_fast_va, dst, len);
++		}
++	}
++	return r;
++}
++
++static int
++opd_ufs_write10_fast(uint64_t lba, uint32_t cnt, const void *src, bool fua)
++{
++	if (!opd_write_lba_allowed(lba, cnt)) {
++		return -1;
++	}
++	uint32_t len = cnt * OPD_SECTOR_SIZE;
++	if (src != (const void *)opd_fast_va) {
++		bcopy(src, opd_fast_va, len);
++	}
++	opd_dcache_clean(opd_fast_va, len);
++	uint8_t cdb[10] = {0};
++	cdb[0] = 0x2A;
++	cdb[1] = fua ? 0x08 : 0x00;
++	opd_put_be32(cdb + 2, (uint32_t)lba);
++	cdb[7] = (uint8_t)(cnt >> 8);
++	cdb[8] = (uint8_t)(cnt & 0xFF);
++	int r = opd_ufs_scsi_pa(0, cdb, 10, 1, opd_fast_pa, len);
++	if (r != 0) {
++		opd_utrl_configured = false;
++		if (opd_ufs_ensure_ready_locked()) {
++			opd_dcache_clean(opd_fast_va, len);
++			r = opd_ufs_scsi_pa(0, cdb, 10, 1, opd_fast_pa, len);
++		}
++	}
++	return r;
++}
++
++static int
++opd_ufs_dme_get_locked(uint32_t attr, uint32_t *out_val)
++{
++	if (!(opd_rd(OPD_REG_HCS) & OPD_HCS_UCRDY)) {
++		return -1;
++	}
++	opd_wr(OPD_REG_IS, OPD_IS_UCCS);
++	opd_wr(OPD_REG_UCMDARG1, attr << 16);
++	opd_wr(OPD_REG_UCMDARG2, 0);
++	opd_wr(OPD_REG_UCMDARG3, 0);
++	opd_wr(OPD_REG_UICCMD, OPD_UIC_DME_GET);
++	bool done = false;
++	for (unsigned i = 0; i < 500; i++) {
++		if (opd_rd(OPD_REG_IS) & OPD_IS_UCCS) {
++			opd_wr(OPD_REG_IS, OPD_IS_UCCS);
++			done = true;
++			break;
++		}
++		opd_udelay(100);
++	}
++	if (!done) {
++		return -2;
++	}
++	uint32_t err = opd_rd(OPD_REG_UCMDARG2) & 0xFFU;
++	if (err != 0) {
++		return -(int)(err + 100);
++	}
++	if (out_val) {
++		*out_val = opd_rd(OPD_REG_UCMDARG3);
++	}
++	return 0;
++}
++
++static int
++opd_ufs_scsi_mq(uint32_t slot, uint8_t lun, const uint8_t *cdb, size_t cdb_len,
++    uint32_t dir, uint64_t data_pa, uint32_t data_len)
++{
++	if (slot >= opd_mq_slots || !opd_mq_ucd_va) {
++		return -1;
++	}
++	if (dir == 1) {
++		if (cdb_len < 10 || cdb[0] != 0x2A) {
++			return -1;
++		}
++		uint32_t wlba = opd_be32(cdb + 2);
++		uint16_t wcnt = (uint16_t)(((uint16_t)cdb[7] << 8) | cdb[8]);
++		if (data_len != (uint32_t)wcnt * OPD_SECTOR_SIZE || lun != 0 ||
++		    !opd_write_lba_allowed((uint64_t)wlba, (uint32_t)wcnt)) {
++			return -2;
++		}
++	}
++	const uint32_t hw = slot + 1U;
++	const uint32_t bit = 1U << hw;
++	if (opd_rd(OPD_REG_UTRLDBR) & bit) {
++		for (unsigned w = 0; w < 5000 && (opd_rd(OPD_REG_UTRLDBR) & bit); w++) {
++			opd_udelay(10);
++		}
++		if (opd_rd(OPD_REG_UTRLDBR) & bit) {
++			return -3;
++		}
++	}
++
++	uint8_t *ucd = opd_mq_ucd_va + (size_t)slot * 4096U;
++	uint64_t ucd_pa = opd_mq_ucd_pa + (uint64_t)slot * 4096ULL;
++	bzero(ucd, 32);
++	bzero(ucd + 512, 32);
++	ucd[0] = 0x01;
++	ucd[1] = (dir == 2) ? 0x40 : ((dir == 1) ? 0x20 : 0x00);
++	ucd[2] = lun;
++	ucd[3] = (uint8_t)hw; /* unique JEDEC Task Tag matching hardware slot 1..16 */
++	opd_put_be32(ucd + 12, data_len);
++	bcopy(cdb, ucd + 16, cdb_len);
++
++	uint32_t prdt_cnt = 0;
++	if (data_len > 0) {
++		uint32_t *prdt = (uint32_t *)(ucd + 1024);
++		uint32_t rem = data_len, off = 0;
++		while (rem > 0 && prdt_cnt < OPD_PRDT_MAX_ENTRIES) {
++			uint32_t chunk = rem > OPD_PRDT_CHUNK_BYTES ? OPD_PRDT_CHUNK_BYTES : rem;
++			uint64_t pa = data_pa + off;
++			prdt[prdt_cnt * 4 + 0] = (uint32_t)(pa & 0xFFFFFFFFULL);
++			prdt[prdt_cnt * 4 + 1] = (uint32_t)(pa >> 32);
++			prdt[prdt_cnt * 4 + 2] = 0;
++			prdt[prdt_cnt * 4 + 3] = chunk - 1U;
++			rem -= chunk;
++			off += chunk;
++			prdt_cnt++;
++		}
++		if (rem != 0) {
++			return -4;
++		}
++	}
++
++	if (__atomic_load_n(&opd_mq_coherent, __ATOMIC_ACQUIRE)) {
++		__asm__ volatile("dsb ish" ::: "memory");
++	} else {
++		opd_dcache_clean(ucd, 64);
++		if (prdt_cnt > 0) {
++			opd_dcache_clean(ucd + 1024, (size_t)prdt_cnt * 16U);
++		}
++		opd_dcache_clean_inval(ucd + 512, 64);
++	}
++
++	volatile uint32_t *utrd = (volatile uint32_t *)(opd_dma_va + OPD_DMA_UTRL_OFF + (size_t)hw * 32U);
++	utrd[0] = (1U << 28) | (dir << 25) | (1U << 24);
++	utrd[1] = 0;
++	utrd[2] = 0x0FU;
++	utrd[3] = 0;
++	utrd[4] = (uint32_t)(ucd_pa & 0xFFFFFFFFULL);
++	utrd[5] = (uint32_t)(ucd_pa >> 32);
++	utrd[6] = ((512U / 4U) << 16) | (512U / 4U);
++	utrd[7] = ((1024U / 4U) << 16) | (prdt_cnt & 0xFFFFU);
++	__asm__ volatile("dsb sy" ::: "memory");
++
++	__atomic_fetch_or(&opd_mq_inflight, bit, __ATOMIC_RELEASE);
++	opd_wr(OPD_REG_UTRLDBR, bit);
++
++	/* Fast 15us spin for ultra-fast hits, then sleep on SPI 0x109 IRQ (or poll fallback) */
++	for (unsigned t = 0; t < 15; t++) {
++		if (!(opd_rd(OPD_REG_UTRLDBR) & bit)) {
++			goto mq_done;
++		}
++		opd_udelay(1);
++	}
++	if (__atomic_load_n(&opd_mq_irq_enabled, __ATOMIC_ACQUIRE) && opd_mq_wait_cb != NULL) {
++		opd_mq_wait_cb(slot, bit);
++	} else {
++		for (unsigned t = 0; t < 500; t++) {
++			if (!(opd_rd(OPD_REG_UTRLDBR) & bit)) {
++				goto mq_done;
++			}
++			opd_udelay(2);
++		}
++		for (unsigned t = 0; t < 40000; t++) {
++			if (!(opd_rd(OPD_REG_UTRLDBR) & bit)) {
++				goto mq_done;
++			}
++			opd_udelay(50);
++		}
++	}
++mq_done:
++	__atomic_fetch_and(&opd_mq_inflight, ~bit, __ATOMIC_ACQ_REL);
++	if (opd_rd(OPD_REG_UTRLDBR) & bit) {
++		return -6;
++	}
++	if (!__atomic_load_n(&opd_mq_irq_enabled, __ATOMIC_ACQUIRE)) {
++		opd_wr(OPD_REG_IS, OPD_IS_UTRCS);
++	}
++	__asm__ volatile("dsb sy" ::: "memory");
++	if (!__atomic_load_n(&opd_mq_coherent, __ATOMIC_ACQUIRE)) {
++		opd_dcache_clean_inval(ucd + 512, 64);
++	}
++
++	uint8_t ocs = (uint8_t)(utrd[2] & 0xFFU);
++	uint8_t resp = ucd[512 + 6];
++	uint8_t scsi = ucd[512 + 7];
++	if (ocs != 0 || resp != 0 || scsi != 0) {
++		return -((int)((ocs << 16) | (resp << 8) | scsi) | 0x1000000);
++	}
++	return 0;
++}
++
+ /* --- Exported C primitives for IcelandUfs / IcelandSourceStorage --- */
++int opd_ufs_set_fast_dma(void *va, uint64_t pa, uint32_t bytes);
++void *opd_ufs_get_fast_buf(uint32_t *out_max_secs);
++int opd_ufs_mq_configure(void *ucd_va, uint64_t ucd_pa,
++    void * const *slot_vas, const uint64_t *slot_pas,
++    uint32_t slots, uint32_t slot_bytes, void (*wait_cb)(uint32_t slot, uint32_t hw_bit));
++int opd_ufs_mq_read(uint32_t slot, uint64_t rel_lba, uint32_t sectors, void *dst);
++int opd_ufs_mq_write(uint32_t slot, uint64_t rel_lba, uint32_t sectors, const void *src, int fua);
++int opd_ufs_mq_probe_coherent(const void *ref_sector0);
++void opd_ufs_mq_set_coherent(int coherent);
++int opd_ufs_recover(void);
++void opd_ufs_irq_set_enabled(int enabled);
++uint32_t opd_ufs_irq_handle(void);
++int opd_ufs_slot_busy(uint32_t hw_bit);
++int opd_ufs_probe_gear(char *out, size_t out_sz);
++
++int
++opd_ufs_mq_configure(void *ucd_va, uint64_t ucd_pa,
++    void * const *slot_vas, const uint64_t *slot_pas,
++    uint32_t slots, uint32_t slot_bytes, void (*wait_cb)(uint32_t slot, uint32_t hw_bit))
++{
++	if (!ucd_va || !slot_vas || !slot_pas || slots == 0 || slot_bytes == 0) {
++		opd_hw_acquire(false);
++		opd_mq_ucd_va = NULL;
++		opd_mq_ucd_pa = 0;
++		for (uint32_t i = 0; i < OPD_MQ_MAX_SLOTS; i++) {
++			opd_mq_slot_va[i] = NULL;
++			opd_mq_slot_pa[i] = 0;
++		}
++		opd_mq_slots = 0;
++		opd_mq_slot_secs = 0;
++		opd_mq_wait_cb = NULL;
++		opd_hw_release();
++		return 0;
++	}
++	if (slots > OPD_MQ_MAX_SLOTS ||
++	    (((uintptr_t)ucd_va) & 4095UL) != 0 || (ucd_pa & 4095ULL) != 0 ||
++	    (slot_bytes & 4095U) != 0 || slot_bytes < OPD_SECTOR_SIZE ||
++	    ucd_pa > 0x100000000ULL - (uint64_t)slots * 4096ULL) {
++		return -1;
++	}
++	for (uint32_t i = 0; i < slots; i++) {
++		if (!slot_vas[i] || (((uintptr_t)slot_vas[i]) & 4095UL) != 0 ||
++		    (slot_pas[i] & 4095ULL) != 0 ||
++		    slot_pas[i] > 0x100000000ULL - (uint64_t)slot_bytes) {
++			return -1;
++		}
++	}
++	uint32_t secs = slot_bytes / OPD_SECTOR_SIZE;
++	if (secs > OPD_FAST_MAX_SECS) {
++		secs = OPD_FAST_MAX_SECS;
++	}
++	opd_hw_acquire(false);
++	opd_mq_ucd_va = (uint8_t *)ucd_va;
++	opd_mq_ucd_pa = ucd_pa;
++	for (uint32_t i = 0; i < OPD_MQ_MAX_SLOTS; i++) {
++		opd_mq_slot_va[i] = (i < slots) ? (uint8_t *)slot_vas[i] : NULL;
++		opd_mq_slot_pa[i] = (i < slots) ? slot_pas[i] : 0;
++	}
++	opd_mq_slots = slots;
++	opd_mq_slot_secs = secs;
++	opd_mq_wait_cb = wait_cb;
++	opd_hw_release();
++	return 0;
++}
++
++int
++opd_ufs_mq_read(uint32_t slot, uint64_t rel_lba, uint32_t sectors, void *dst)
++{
++	if (!opd_unixnu_verified || !dst || sectors == 0 || slot >= opd_mq_slots ||
++	    !opd_mq_slot_va[slot] || opd_mq_slot_secs == 0 ||
++	    rel_lba >= opd_unixnu_sectors || sectors > opd_unixnu_sectors - rel_lba) {
++		return -1;
++	}
++	opd_guardian_ping();
++	uint8_t *slot_va = opd_mq_slot_va[slot];
++	uint64_t slot_pa = opd_mq_slot_pa[slot];
++	uint8_t *out = (uint8_t *)dst;
++	uint32_t done = 0;
++	while (done < sectors) {
++		uint32_t chunk = sectors - done;
++		if (chunk > opd_mq_slot_secs) chunk = opd_mq_slot_secs;
++		uint32_t len = chunk * OPD_SECTOR_SIZE;
++		uint8_t cdb[10] = {0};
++		cdb[0] = 0x28;
++		opd_put_be32(cdb + 2, (uint32_t)(opd_unixnu_first_lba + rel_lba + done));
++		cdb[7] = (uint8_t)(chunk >> 8);
++		cdb[8] = (uint8_t)(chunk & 0xFF);
++		int coh = __atomic_load_n(&opd_mq_coherent, __ATOMIC_ACQUIRE);
++		if (coh) {
++			__asm__ volatile("dsb ish" ::: "memory");
++		} else {
++			opd_dcache_clean_inval(slot_va, len);
++		}
++		int rc = opd_ufs_scsi_mq(slot, 0, cdb, 10, 2, slot_pa, len);
++		if (rc != 0) {
++			return rc;
++		}
++		if (coh) {
++			__asm__ volatile("dsb ish" ::: "memory");
++		} else {
++			opd_dcache_clean_inval(slot_va, len);
++		}
++		uint8_t *dst_chunk = out + (size_t)done * OPD_SECTOR_SIZE;
++		if (dst_chunk != slot_va) {
++			bcopy(slot_va, dst_chunk, len);
++		}
++		done += chunk;
++	}
++	return 0;
++}
++
++int
++opd_ufs_mq_write(uint32_t slot, uint64_t rel_lba, uint32_t sectors, const void *src, int fua)
++{
++	if (!opd_unixnu_verified || !src || sectors == 0 || slot >= opd_mq_slots ||
++	    !opd_mq_slot_va[slot] || opd_mq_slot_secs == 0 ||
++	    rel_lba >= opd_unixnu_sectors || sectors > opd_unixnu_sectors - rel_lba) {
++		return -1;
++	}
++	uint64_t abs_lba = opd_unixnu_first_lba + rel_lba;
++	if (opd_unixnu_data_min_lba == 0 || abs_lba < opd_unixnu_data_min_lba) {
++		return -2;
++	}
++	opd_guardian_ping();
++	uint8_t *slot_va = opd_mq_slot_va[slot];
++	uint64_t slot_pa = opd_mq_slot_pa[slot];
++	const uint8_t *in = (const uint8_t *)src;
++	uint32_t done = 0;
++	while (done < sectors) {
++		uint32_t chunk = sectors - done;
++		if (chunk > opd_mq_slot_secs) chunk = opd_mq_slot_secs;
++		uint32_t len = chunk * OPD_SECTOR_SIZE;
++		const uint8_t *src_chunk = in + (size_t)done * OPD_SECTOR_SIZE;
++		if (src_chunk != slot_va) {
++			bcopy(src_chunk, slot_va, len);
++		}
++		if (__atomic_load_n(&opd_mq_coherent, __ATOMIC_ACQUIRE)) {
++			__asm__ volatile("dsb ishst" ::: "memory");
++		} else {
++			opd_dcache_clean(slot_va, len);
++		}
++		uint8_t cdb[10] = {0};
++		cdb[0] = 0x2A;
++		cdb[1] = fua ? 0x08 : 0x00;
++		opd_put_be32(cdb + 2, (uint32_t)(abs_lba + done));
++		cdb[7] = (uint8_t)(chunk >> 8);
++		cdb[8] = (uint8_t)(chunk & 0xFF);
++		int rc = opd_ufs_scsi_mq(slot, 0, cdb, 10, 1, slot_pa, len);
++		if (rc != 0) {
++			return rc;
++		}
++		done += chunk;
++	}
++	return 0;
++}
++
++int
++opd_ufs_mq_probe_coherent(const void *ref_sector0)
++{
++	if (!opd_unixnu_verified || !ref_sector0 || opd_mq_slots == 0 || !opd_mq_slot_va[0]) {
++		return -1;
++	}
++	/* Poison slot 0 buffer in CPU cache (dirty lines) WITHOUT dc civac, DMA-read sector 0, check if HW snooped */
++	uint8_t *va = opd_mq_slot_va[0];
++	memset(va, 0xA5, OPD_SECTOR_SIZE);
++	uint8_t cdb[10] = {0};
++	cdb[0] = 0x28;
++	opd_put_be32(cdb + 2, (uint32_t)opd_unixnu_first_lba);
++	cdb[8] = 1;
++	int rc = opd_ufs_scsi_mq(0, 0, cdb, 10, 2, opd_mq_slot_pa[0], OPD_SECTOR_SIZE);
++	int coh = (rc == 0 && bcmp(va, ref_sector0, OPD_SECTOR_SIZE) == 0) ? 1 : 0;
++	opd_dcache_clean_inval(va, OPD_SECTOR_SIZE);
++	return coh;
++}
++
++void
++opd_ufs_mq_set_coherent(int coherent)
++{
++	__atomic_store_n(&opd_mq_coherent, coherent ? 1 : 0, __ATOMIC_RELEASE);
++}
++
++int
++opd_ufs_recover(void)
++{
++	opd_hw_acquire(false);
++	opd_utrl_configured = false;
++	bool ok = opd_ufs_ensure_ready_locked();
++	opd_hw_release();
++	return ok ? 0 : -1;
++}
++
++void
++opd_ufs_irq_set_enabled(int enabled)
++{
++	opd_hw_acquire(false);
++	if (opd_ufs_ensure_mapped()) {
++		if (enabled) {
++			opd_mq_irq_empty = 0;
++			opd_wr(OPD_REG_IS, OPD_IS_UTRCS);
++			opd_wr(OPD_REG_IE, OPD_IS_UTRCS);
++			__atomic_store_n(&opd_mq_irq_enabled, 1, __ATOMIC_RELEASE);
++		} else {
++			__atomic_store_n(&opd_mq_irq_enabled, 0, __ATOMIC_RELEASE);
++			opd_wr(OPD_REG_IE, 0);
++		}
++	}
++	opd_hw_release();
++}
++
++uint32_t
++opd_ufs_irq_handle(void)
++{
++	if (opd_ufshc == 0) {
++		return 0;
++	}
++	uint32_t is = opd_rd(OPD_REG_IS);
++	if (is & OPD_IS_UTRCS) {
++		opd_wr(OPD_REG_IS, OPD_IS_UTRCS);
++		opd_mq_irq_empty = 0;
++	} else {
++		if (++opd_mq_irq_empty > 100000U) {
++			opd_wr(OPD_REG_IE, 0);
++			__atomic_store_n(&opd_mq_irq_enabled, 0, __ATOMIC_RELEASE);
++		}
++	}
++	uint32_t dbr = opd_rd(OPD_REG_UTRLDBR);
++	uint32_t inf = __atomic_load_n(&opd_mq_inflight, __ATOMIC_ACQUIRE);
++	return (inf & ~dbr) >> 1;
++}
++
++int
++opd_ufs_slot_busy(uint32_t hw_bit)
++{
++	if (opd_ufshc == 0) {
++		return 0;
++	}
++	return (opd_rd(OPD_REG_UTRLDBR) & hw_bit) ? 1 : 0;
++}
++
++int
++opd_ufs_probe_gear(char *out, size_t out_sz)
++{
++	if (!out || out_sz == 0) {
++		return -1;
++	}
++	out[0] = '\0';
++	opd_hw_acquire(false);
++	if (!opd_ufs_ensure_ready_locked()) {
++		opd_hw_release();
++		snprintf(out, out_sz, "not-ready");
++		return -2;
++	}
++	uint32_t tx_g = 0, rx_g = 0, tx_l = 0, rx_l = 0, ser = 0, pwr = 0, max_rxg = 0, c_txl = 0, c_rxl = 0;
++	int e0 = opd_ufs_dme_get_locked(0x1568U, &tx_g);    /* PA_TX_GEAR */
++	int e1 = opd_ufs_dme_get_locked(0x1583U, &rx_g);    /* PA_RX_GEAR */
++	int e2 = opd_ufs_dme_get_locked(0x1560U, &tx_l);    /* PA_ACTIVE_TX_DATA_LANES */
++	int e3 = opd_ufs_dme_get_locked(0x1580U, &rx_l);    /* PA_ACTIVE_RX_DATA_LANES */
++	int e4 = opd_ufs_dme_get_locked(0x156AU, &ser);     /* PA_HS_SERIES (1=A, 2=B) */
++	int e5 = opd_ufs_dme_get_locked(0x1571U, &pwr);     /* PA_PWR_MODE */
++	int e6 = opd_ufs_dme_get_locked(0x1587U, &max_rxg); /* PA_MAX_RX_HS_GEAR */
++	int e7 = opd_ufs_dme_get_locked(0x1561U, &c_txl);   /* PA_CONNECTED_TX_DATA_LANES */
++	int e8 = opd_ufs_dme_get_locked(0x1581U, &c_rxl);   /* PA_CONNECTED_RX_DATA_LANES */
++	uint32_t cap = opd_rd(OPD_REG_CAP);
++	uint32_t ver = opd_rd(OPD_REG_VER);
++	opd_hw_release();
++	snprintf(out, out_sz,
++	    "txG=%u rxG=%u txL=%u rxL=%u ser=%u pwr=0x%x maxRxG=%u connL=%u/%u ver=%04x cap=%08x err=%d/%d",
++	    tx_g, rx_g, tx_l, rx_l, ser, pwr, max_rxg, c_txl, c_rxl, ver, cap, e0 | e1 | e2 | e3, e4 | e5 | e6 | e7 | e8);
++	return 0;
++}
++
++int
++opd_ufs_set_fast_dma(void *va, uint64_t pa, uint32_t bytes)
++{
++	if (va == NULL || pa == 0 || bytes == 0) {
++		opd_hw_acquire(false);
++		opd_fast_va = NULL;
++		opd_fast_pa = 0;
++		opd_fast_max_secs = 0;
++		opd_hw_release();
++		return 0;
++	}
++	if ((((uintptr_t)va) & 4095UL) != 0 || (pa & 4095ULL) != 0 ||
++	    bytes < OPD_SECTOR_SIZE || pa > 0x100000000ULL - (uint64_t)bytes) {
++		return -1;
++	}
++	uint32_t secs = bytes / OPD_SECTOR_SIZE;
++	if (secs > OPD_FAST_MAX_SECS) {
++		secs = OPD_FAST_MAX_SECS;
++	}
++	opd_hw_acquire(false);
++	opd_fast_va = (uint8_t *)va;
++	opd_fast_pa = pa;
++	opd_fast_max_secs = secs;
++	opd_hw_release();
++	return 0;
++}
++
++void *
++opd_ufs_get_fast_buf(uint32_t *out_max_secs)
++{
++	if (out_max_secs) {
++		*out_max_secs = opd_fast_max_secs;
++	}
++	return (void *)opd_fast_va;
++}
++
+ int
+ opd_ufs_unixnu_init(uint64_t *out_first_lba, uint64_t *out_last_lba)
+ {
+@@ -948,10 +1530,16 @@
+ 	uint8_t *out = (uint8_t *)dst;
+ 	uint32_t done = 0;
+ 	int rc = 0;
++	bool use_fast = (opd_fast_va != NULL && opd_fast_max_secs > 0);
++	uint32_t max_secs = use_fast ? opd_fast_max_secs : OPD_MAX_XFER_SECS;
+ 	while (done < sectors) {
+ 		uint32_t chunk = sectors - done;
+-		if (chunk > OPD_MAX_XFER_SECS) chunk = OPD_MAX_XFER_SECS;
+-		rc = opd_ufs_read10(opd_unixnu_first_lba + rel_lba + done, chunk, out + (size_t)done * OPD_SECTOR_SIZE);
++		if (chunk > max_secs) chunk = max_secs;
++		if (use_fast) {
++			rc = opd_ufs_read10_fast(opd_unixnu_first_lba + rel_lba + done, chunk, out + (size_t)done * OPD_SECTOR_SIZE);
++		} else {
++			rc = opd_ufs_read10(opd_unixnu_first_lba + rel_lba + done, chunk, out + (size_t)done * OPD_SECTOR_SIZE);
++		}
+ 		if (rc != 0) break;
+ 		done += chunk;
+ 	}
+@@ -979,10 +1567,16 @@
+ 	const uint8_t *in = (const uint8_t *)src;
+ 	uint32_t done = 0;
+ 	int rc = 0;
++	bool use_fast = (opd_fast_va != NULL && opd_fast_max_secs > 0);
++	uint32_t max_secs = use_fast ? opd_fast_max_secs : OPD_MAX_XFER_SECS;
+ 	while (done < sectors) {
+ 		uint32_t chunk = sectors - done;
+-		if (chunk > OPD_MAX_XFER_SECS) chunk = OPD_MAX_XFER_SECS;
+-		rc = opd_ufs_write10_bounded(abs_lba + done, chunk, in + (size_t)done * OPD_SECTOR_SIZE, fua != 0);
++		if (chunk > max_secs) chunk = max_secs;
++		if (use_fast) {
++			rc = opd_ufs_write10_fast(abs_lba + done, chunk, in + (size_t)done * OPD_SECTOR_SIZE, fua != 0);
++		} else {
++			rc = opd_ufs_write10_bounded(abs_lba + done, chunk, in + (size_t)done * OPD_SECTOR_SIZE, fua != 0);
++		}
+ 		if (rc != 0) break;
+ 		done += chunk;
+ 	}

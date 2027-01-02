@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+schema_version = 1
+
+[board]
+boot_chain = "edk2-uefi"
+image_format = "android-bootimg-v4"
+defconfig = "iceland_macos_defconfig"
+config_fragments = []
+boot_args = [
+    "offline-apfs-load=1",
+    "offline-mobile-graphics-load=1",
+    "offline-legacy-register=1",
+    "offline-legacy-gop=1",
+    "offline-legacy-unit-scale=2",
+    "offline-legacy-pm=1",
+    "offline-legacy-validate=1",
+    "offline-legacy-transfer=1",
+    "offline-legacy-cpu-present=1",
+    "offline-legacy-phase=4",
+    "offline-key-events=1",
+    "aks=1",
+    "ethernet=1",
+    "fb-half=2",
+    "fb-gpu=1",
+    "fb-bgra=1",
+    "no-lc=1",
+    "ca-triple-buffer=1",
+    "ci-mps=0",
+    "vsync=144",
+    "kt_fixed_zones=120",
+    "-no_slto_panic",
+    "smp=1",
+    "armcpu-spi-ipi=1",
+    "armcpu-self-ipi=1",
+    "vsync-fixed=1",
+    "vsync-lock=1",
+    "dpu-direct=1",
+    "iceland-gpu-dcvs=1",
+    "gpu-metal=1",
+    "gpu-addon=1",
+    "cpufreq=2",
+    "battery=2",
+    "buttons=1",
+    "offline-hid-input=1",
+    "touch-hid=1",
+    "touch=4",
+    "usb=2",
+    "armcpu-edge=1",
+    "usb-dr-swap=1",
+    "backlight=1",
+    "platform-sleep=1",
+    "audio=3",
+    "adsp=2",
+    "wifi=3",
+    "bt=2",
+    "icedp=63",
+    "icedp_s3=1",
+    "icedp_out=1",
+    "-v",
+    "serial=3",
+    "debug=0x14e",
+    "timebase-hz=19200000",
+    "timebase-user=1",
+    "acm=3",
+    "apfs-boot-shim=1",
+    "cs-lazy=1",
+    "boot-payload-release=1",
+    "use_contiguous_hint=0",
+    "interrupt-masked-debug-mode=0",
+    "sched_preemption_disable_debug_mode=0",
+    "opd2513-panic-reboot=1",
+    "dpu-ubwc-ws=1",
+    "dpu-dfps=144",
+    "ca-free-wakeup=1",
+]
+
+[board.partition_layout]
+payload_volume = "ICELANDESP"
+payload_size_mib = 200
+max_boot_image_bytes = 202375168
+ramdisk_max_bytes = 199229440
+bootimg_header_version = 4
+
+[kernel]
+source_path = "kernel/common"
+configuration = "DEVELOPMENT"
+target_arch = "arm64e"
+build_entry = "build/bin/uni-legacy-kernel"
+make_args = [
+    "ARCH_CONFIGS=ARM64",
+    "MACHINE_CONFIGS=BCM2837",
+    "KERNEL_CONFIGS=DEVELOPMENT",
+    "SDKROOT=iphoneos",
+    "ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64e",
+    "RC_DARWIN_KERNEL_VERSION=25.5.0",
+    "RC_PROJECT_SOURCE_VERSION=12377.121.6",
+    "BUILD_LTO=0",
+    "BOUND_CHECKS=0",
+    "UBSAN_MINIMAL_RUNTIME=DEBUG",
+    "BUILD_WERROR=0",
+    "ZERO_AR_DATE=1",
+]
+extra_cflags = [
+    "-Wno-reserved-identifier",
+    "-Wno-pre-c11-compat",
+    "-Wno-missing-designated-field-initializers",
+    "-Wno-suggest-override",
+    "-Wno-unnecessary-virtual-specifier",
+    "-Wno-suggest-destructor-override",
+    "-Wno-ms-bitfield-padding",
+    "-DICELAND_VM16K=1",
+]
+
+[dtb]
+dts = "dts/iceland.dts"
+include_dirs = ["dts", "hardware/qcom/sm8850/dts"]
+adt_pipeline = "device/oneplus/iceland/adt_pipeline"
+adt_config = "adt/macos27.toml"
+required_inputs = ["dts/iceland.dts", "hardware/qcom/sm8850/dts/sm8850.dtsi"]
+normalizations = ["/device-tree/chosen/random-seed"]

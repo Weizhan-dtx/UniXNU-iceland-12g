@@ -1,0 +1,3 @@
+# SoC patch paths for xnu-12377 (SM8850P / canoe), one per line in application order.
+sm8850-platform-power-hook.patch
+sm8850-smp-mpidr24.patch

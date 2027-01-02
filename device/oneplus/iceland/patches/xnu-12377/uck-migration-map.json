@@ -1,0 +1,102 @@
+{
+  "base_uck_commit": "829e086c",
+  "soc_repo_commit": "8ceeee20a1dcbd5d0d148c7148f51c28b6bb2bad",
+  "dropped_upstream": [
+    {
+      "file": "sm8850-smp-mpidr24.patch",
+      "reason": "Already in UCK commit 45500b36"
+    },
+    {
+      "file": "iceland-wifi-association-event.patch",
+      "reason": "Already in UCK commit 0668a8ca"
+    },
+    {
+      "file": "iceland-ccidx-cache-info.patch",
+      "reason": "Already in UCK commit 51374c45 (osfmk/arm/cpuid.c:421)"
+    }
+  ],
+  "retained_soc": [
+    {
+      "file": "sm8850-platform-power-hook.patch",
+      "sha256": "c29aa89c9ace1bcbb9d6820686b6ef1dd231f408273b7f76e3c15c47d79a5e86"
+    }
+  ],
+  "retained_device": [
+    {
+      "file": "iceland-board-ufs-pac.patch",
+      "sha256": "328c0f60218e9ad375d1f3f9d6d80943ecd955ef8e14058975aa24841115ee80"
+    },
+    {
+      "file": "iceland-4k-39bit-va.patch",
+      "sha256": "0f21bf8543679b32b83ce6e4975cfdb970a34aa3dcd7efa26193c9aef2b51c07"
+    },
+    {
+      "file": "iceland-early-panic-diag.patch",
+      "sha256": "b385fd0e59bb90df081bca4309c772767780886bcc002ef066a7c9cd43cfc9e7"
+    },
+    {
+      "file": "iceland-darwin26-lockdown-sysctl.patch",
+      "sha256": "5aca57ebff78f8fe74d34202bec2b41d5d222889b25d5fc01cdfc52c8cd0dc4b"
+    },
+    {
+      "file": "iceland-block-descriptor-pac.patch",
+      "sha256": "aed3dbcab81f9b8271bdd845a329f8446a011d9f91c57300daef010a3e259acb"
+    },
+    {
+      "file": "iceland-arm64e-ptmf-workloop.patch",
+      "sha256": "0d457f78d62b782648211d8ecb323db1729401f75221f3befef0193398d82252"
+    },
+    {
+      "file": "iceland-ufs-part-read.patch",
+      "sha256": "e8b0549a83ea6943763da3309b85007a6ee66d12ce5bac8d445283f9509ec6a1"
+    },
+    {
+      "file": "iceland-wifi-dma-normal-nc.patch",
+      "sha256": "183dc9ecc1b843cef976b071e8ed08405b823b43ca8098a6c6296601e3b2ab31"
+    },
+    {
+      "file": "iceland-platform-sleep.patch",
+      "sha256": "4c3e021209754db3b5905984b0a2ab403ba74fd51c0a9d1f273fa517f3947005"
+    },
+    {
+      "file": "iceland-dynamic-unixnu-gpt.patch",
+      "sha256": "991b781bd953b6eb65d6adf72d27378213821ea577fbc73de1944cf3b0b7155a"
+    },
+    {
+      "file": "iceland-bootb-switch.patch",
+      "sha256": "0c6bc3818ffcaff28298118a4fb7ae9f4f2a89d0a2fc6c52fbb6702d5bb43fd9"
+    },
+    {
+      "file": "iceland-pm-lowpowermode.patch",
+      "sha256": "a40bba8909862bf086d45c5747a55abfcdda9c9b3ca35e67e43679e0cab77706"
+    },
+    {
+      "file": "iceland-shutdown-watchdog.patch",
+      "sha256": "8634ea02673f7ae047becb1c5907b6b5300849dcba1f6360e25d3e85ed554ed9"
+    },
+    {
+      "file": "iceland-edge-prefer-p-cluster.patch",
+      "sha256": "b282dddd98b493ed924085c40ce1fa23f92966cbfc468e69322db48ab20cc57e"
+    },
+    {
+      "file": "iceland-armv8-crypto-ext.patch",
+      "sha256": "ec03af608c548f13d248423f85814df574ff28d8baf2fc5148e5e21ff502a373"
+    },
+    {
+      "file": "iceland-vm16k.patch",
+      "sha256": "6a16e09f00d2c0fda558de861f5b0dac82925c61593408fc1fee14d646667140"
+    },
+    {
+      "file": "iceland-vm16k-2bank-15gb.patch",
+      "sha256": "13c9a711557e5af6493f33d2c36a2a579c6cad4672ce81d545ebdf410e3dcf18"
+    },
+    {
+      "file": "iceland-ssbs2-default.patch",
+      "sha256": "899def27537e394a9d66c43d5cb4f201b48d80fc3f0a6551d0726ebed68c1707"
+    },
+    {
+      "file": "iceland-ufs-mq.patch",
+      "sha256": "128a2a78aa85bef769831d1e8a9eb957b0ddb755097d12ca1b33bb109e9d95e9"
+    }
+  ]
+}

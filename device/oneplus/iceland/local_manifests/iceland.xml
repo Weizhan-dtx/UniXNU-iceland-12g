@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
+<manifest>
+  <remote name="zhangxucheng018" fetch="https://github.com/zhangxucheng018" />
+
+  <project
+      name="UniXNU-sm8850-common"
+      path="hardware/qcom/sm8850"
+      remote="zhangxucheng018"
+      revision="8ceeee20a1dcbd5d0d148c7148f51c28b6bb2bad"
+      upstream="main" />
+</manifest>

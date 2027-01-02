@@ -1,0 +1,132 @@
+# Pure-text GitHub Actions template to generate your own macOS 27.3 (26C5035r) APFS Data seed (`data.dbr`)
+# on a GitHub-hosted `macos-26` runner when you do not own a local Mac.
+# Run ONLY via manual workflow_dispatch inside your own private repository (do NOT share the output artifact publicly).
+
+name: Generate OPD2513 macOS 27.3 Data Seed (data.dbr)
+
+on:
+  workflow_dispatch:
+    inputs:
+      username:
+        description: "Local macOS admin short name"
+        required: true
+        default: "unixnu"
+      password:
+        description: "Local macOS admin password (choose your own strong password)"
+        required: true
+      auto_login:
+        description: "Enable auto-login for unattended desktop bring-up"
+        type: boolean
+        default: true
+      data_gib:
+        description: "APFS Data container virtual size (GiB)"
+        required: true
+        default: "128"
+
+permissions:
+  contents: read
+
+jobs:
+  build-data-seed:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Free disk space if needed (need >= 32 GiB)
+        run: |
+          df -h .
+          FREE_GB=$(df -g . | awk 'NR==2 {print $4}')
+          if [ "$FREE_GB" -lt 32 ]; then
+            sudo rm -rf /Applications/Xcode*.app /Library/Developer/CoreSimulator || true
+            df -h .
+          fi
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Checkout UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          path: UniXNU
+
+      - name: Init DarwinBoot submodule
+        working-directory: UniXNU
+        run: |
+          git submodule update --init --depth 1 drivers/DarwinBoot
+          mkdir -p build
+
+      - name: Install blacktop/ipsw
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install blacktop/tap/ipsw
+          ipsw version
+
+      - name: Extract and decrypt macOS 27.3 OS DMG from Apple CDN
+        working-directory: UniXNU
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, plistlib, sys, zipfile
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from unixnu.ipsw import RangeFile, decrypt_aea
+
+          url = "https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw"
+          out = Path("out/ipsw/26C5035r")
+          out.mkdir(parents=True, exist_ok=True)
+          rf = RangeFile(url)
+          zf = zipfile.ZipFile(rf)
+          m = plistlib.loads(zf.read("BuildManifest.plist"))
+          ident = next(
+              i for i in m["BuildIdentities"]
+              if i["Info"]["DeviceClass"] == "k114cap" and i["Info"]["RestoreBehavior"] == "Erase"
+          )
+          member = ident["Manifest"]["OS"]["Info"]["Path"]
+          dest = out / Path(member).name
+          h = hashlib.sha256()
+          with zf.open(member) as src, dest.open("wb") as dst:
+              with rf.prefetch(rf.tell(), zf.getinfo(member).compress_size, 32):
+                  while chunk := src.read(8 << 20):
+                      dst.write(chunk)
+                      h.update(chunk)
+          dest.with_suffix(dest.suffix + ".json").write_text(json.dumps({"member": member, "sha256": h.hexdigest()}))
+          plain = decrypt_aea(dest)
+          dest.unlink(missing_ok=True)
+          print(f"Decrypted OS DMG: {plain} ({plain.stat().st_size / (1<<20):.1f} MiB)", flush=True)
+          PY
+
+      - name: Build APFS Data seed (data.dbr)
+        working-directory: UniXNU
+        env:
+          SEED_USER: ${{ inputs.username }}
+          SEED_PASS: ${{ inputs.password }}
+          SEED_AUTOLOGIN: ${{ inputs.auto_login }}
+          SEED_GIB: ${{ inputs.data_gib }}
+        run: |
+          mkdir -p ../artifacts
+          PY=$(which python3)
+          EXTRA=""
+          if [ "$SEED_AUTOLOGIN" = "true" ]; then
+            EXTRA="--auto-login"
+          fi
+          printf '{"name":"%s","password":"%s"}\n' "$SEED_USER" "$SEED_PASS" | \
+            sudo "$PY" scripts/make-macos-data-seed.py \
+              out/ipsw/26C5035r/141-22233-021.dmg \
+              ../artifacts/data.dbr \
+              --gib "$SEED_GIB" \
+              --skip-setup \
+              --user-stdin \
+              --real-name "UniXNU OPD2513" \
+              $EXTRA
+          sudo chown "$(id -u):$(id -g)" ../artifacts/data.dbr
+          shasum -a 256 ../artifacts/data.dbr > ../artifacts/data.dbr.sha256
+          ls -lh ../artifacts/data.dbr
+
+      - name: Upload data.dbr artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: opd2513-macos-27.3-data-seed
+          path: |
+            artifacts/data.dbr
+            artifacts/data.dbr.sha256
+          retention-days: 7

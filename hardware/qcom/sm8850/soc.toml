@@ -1,0 +1,10 @@
+schema_version = 2
+
+[soc]
+name = "sm8850"
+description = "Qualcomm SM8850P (Snapdragon 8 Elite Gen 5, canoe / kaanapali)"
+# Verified against live OPD2513 (OP6547L1) device tree dump (evidence/phase0/live.dts).
+# Upstream mainline reference: https://git.codelinaro.org/clo/linux-kernel/kernel-qcom (kaanapali)
+
+[components]
+include = ["ArmCpu", "ArmDTPlatform"]
