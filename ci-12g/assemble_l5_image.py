@@ -142,7 +142,7 @@ def main():
                 if not (k.startswith(f"GPUBundles/{bname}/") and "/air-cache/" not in k)}
         # Drop stale online Apple service launch agents that are not part of public offline profile
         ents = {k: v for k, v in ents.items()
-                if not any(tag in k for tag in ("music-bridge", "music-sidecar", "airdrop-compat"))}
+                if not any(tag in k for tag in ("music-bridge", "music-sidecar", "airdrop-compat", "corefp-helper"))}
         n_bf = 0
         for f in sorted(bundle_dir.rglob("*")):
             if f.is_file():
