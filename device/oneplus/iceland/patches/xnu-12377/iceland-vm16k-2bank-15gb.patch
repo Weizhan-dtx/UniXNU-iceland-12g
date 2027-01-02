@@ -280,9 +280,20 @@ index 67addb4..725a67c 100644
  
  	PE_parse_boot_argn("memory-outside", &wanted, sizeof(wanted));
  	if (!wanted || SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess ||
-@@ -679,30 +682,92 @@ arm_vm_outside_init(void)
+@@ -679,30 +682,103 @@ arm_vm_outside_init(void)
  		reserved_size = 0;
  	}
++	/* 12G clean high-bank System RAM below the top-aligned window (probed page-by-page via ml_memory_probe). */
++	{
++		static const struct { uint64_t b, e; } clean_hi_runs[] = {
++			{ 36607885312ULL, 37305171968ULL }, /* 665 MiB */
++			{ 37312528384ULL, 37447794688ULL }, /* 129 MiB */
++		};
++		for (unsigned int k = 0; k < sizeof(clean_hi_runs) / sizeof(clean_hi_runs[0]); k++) {
++			if (clean_hi_runs[k].e <= gPhysBase)
++				arm_vm_outside_add(clean_hi_runs[k].b, clean_hi_runs[k].e, reserved, reserved_size, 0);
++		}
++	}
  	for (unsigned int i = 0; arm_vm_outside_pair(pairs, pairs_size, i, &base, &end); i++) {
 -		if (end <= base || base < gDramBase || end > gPhysBase || end - gDramBase > gDramSize) {
 +		if (end <= base || end > gPhysBase) {

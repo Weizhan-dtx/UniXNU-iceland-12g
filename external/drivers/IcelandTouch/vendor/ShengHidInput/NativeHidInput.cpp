@@ -63,6 +63,18 @@ static const unsigned char touchDescriptor[]={
     0x09,0x54,0x75,0x08,0x95,0x01,0x15,0x00,0x26,0xff,0x00,0x81,0x02,0xc0
 };
 #define TOUCH_FINGERS 10
+// Report 4: relative mouse collection for the Pogo cover clickpad (6-byte report {4, buttons, dx, dy, wheel, AC Pan}).
+// Without this collection in the descriptor IOHIDEventDriver drops Report ID 4, leaving no pointer cursor and no drag marquee.
+static const unsigned char mouseDescriptor[]={
+    0x05,0x01,0x09,0x02,0xa1,0x01,0x85,0x04,
+    0x09,0x01,0xa1,0x00,0x05,0x09,0x19,0x01,
+    0x29,0x03,0x15,0x00,0x25,0x01,0x75,0x01,
+    0x95,0x03,0x81,0x02,0x75,0x05,0x95,0x01,
+    0x81,0x03,0x05,0x01,0x09,0x30,0x09,0x31,
+    0x09,0x38,0x15,0x81,0x25,0x7f,0x75,0x08,
+    0x95,0x03,0x81,0x06,0x05,0x0c,0x0a,0x38,
+    0x02,0x95,0x01,0x81,0x06,0xc0,0xc0
+};
 // Edge contacts (int-163). A contact that starts within ~3 mm of a panel edge carries kIOHIDDigitizerEventFromEdgeTip (0x800) in its
 // finger events' event mask for its whole life, as Apple's multitouch stack reports it (MultitouchHID). UIKit derives UITouch's edge
 // type from that bit alone (_UIEventHIDTouchEdgeTypeForHIDEvent: 0x800/0x1000/0x2000/0x40000 -> 1..4), and every screen-edge
@@ -398,11 +410,12 @@ public:
     OSString *newProductString() const override {return OSString::withCString(touchOnly?"Offline touch digitizer":"Offline HID input probe");}
     IOReturn newReportDescriptor(IOMemoryDescriptor **out) const override {
         if(!out)return kIOReturnBadArgument;
-        unsigned char combined[sizeof(descriptor)+sizeof(touchDescriptor)];
+        unsigned char combined[sizeof(descriptor)+sizeof(mouseDescriptor)+sizeof(touchDescriptor)];
         size_t size;
         if(touchOnly){size=sizeof(touchDescriptor);memcpy(combined,touchDescriptor,size);}
         else{
             size=sizeof(descriptor);memcpy(combined,descriptor,size);
+            memcpy(combined+size,mouseDescriptor,sizeof(mouseDescriptor));size+=sizeof(mouseDescriptor);
             // Default: one device, keyboard collection first, digitizer second (the arrangement whose event driver
             // and user client attach on hardware); the separate digitizer device is the opt-in touch-split.
             if(touchEnabled){memcpy(combined+size,touchDescriptor,sizeof(touchDescriptor));size+=sizeof(touchDescriptor);}

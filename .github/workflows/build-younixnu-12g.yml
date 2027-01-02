@@ -225,6 +225,21 @@ jobs:
               print(f"OK {p.name}: {len(raw)} B sha256={got}")
           PY
 
+      - name: Build and sign Wi-Fi supplicant
+        shell: bash
+        run: |
+          set -euo pipefail
+          export UNIXNU_TOOLCHAIN=/opt/unixnu-linux
+          export CLT_PREFIX="$UNIXNU_TOOLCHAIN/CommandLineTools/usr"
+          export XCTOOLCHAIN_PREFIX="$UNIXNU_TOOLCHAIN/XcodeDefault.xctoolchain/usr"
+          export PATH="$CLT_PREFIX/bin:$XCTOOLCHAIN_PREFIX/bin:$UNIXNU_TOOLCHAIN/bin:$UNIXNU_TOOLCHAIN/llvm/bin:$PATH"
+          export CROSS_CLANG="$UNIXNU_TOOLCHAIN/llvm/bin/clang"
+          python3 -X utf8 "$GITHUB_WORKSPACE/ci-12g/build_supplicant_linux.py" \
+            --module "$WS_DIR/external/unixnu-sheng/drivers/Ath12kWifi" \
+            --archive "$GITHUB_WORKSPACE/ci-12g/vendor/wpa_supplicant-2.12.tar.gz" \
+            --out "$RUNNER_TEMP/wifi-sup-out" \
+            --jobs "$(nproc)"
+
       - name: Build kernel (m dtb && m kernel)
         if: ${{ inputs.reuse_kernel_from == '' }}
         shell: bash
@@ -450,6 +465,8 @@ jobs:
             --scripts-root "$WS_DIR/external/unixnu/scripts" \
             --board-toml "$GITHUB_WORKSPACE/device/oneplus/iceland/BoardConfig.toml" \
             --auto-reboot "${{ inputs.auto_reboot || '360' }}" \
+            --supplicant "$RUNNER_TEMP/wifi-sup-out/unixnu-wpa_supplicant" \
+            --supplicant-cdhash "$RUNNER_TEMP/wifi-sup-out/unixnu-wpa_supplicant.cdhash" \
             --out "$RUNNER_TEMP/boot-younixnu-12g.img"
 
       - name: Upload L5 image artifact

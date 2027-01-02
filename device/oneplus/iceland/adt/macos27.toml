@@ -4,7 +4,7 @@
 schema_version = 1
 
 [payload]
-dram_size = "0x240000000"
+dram_size = "0x280000000"
 text_fixups = [
     "dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5",
     "dyld_shared_cache_arm64e.03,5b6ce84,8a782036,2a062036",
@@ -14,7 +14,8 @@ text_fixups = [
 [payload.adt]
 root_match_volume_uuid = "84581E99-85BE-4957-AC53-2947E887B3E4"
 chip_id = "6050"
-owned_memory_size = "0x180000000"
+owned_memory_size = "0x220000000"
+owned_memory_floor = "0x8e0000000"
 packed_data_ramdisk = true
 persistent_data = true
 unique_chip_id = "required"
@@ -90,9 +91,9 @@ udid-version = 2
 artwork-scale-factor = 2
 artwork-device-subtype = 1986
 allow-32bit-apps = 1
-oled-display = 1
-has-round-cornered-mac-display = 1
-partially-occluded-display = 1
+oled-display = 0
+has-round-cornered-mac-display = 0
+partially-occluded-display = 0
 supports-burnin-mitigation = 1
 display-mirroring = 1
 sandman-support = 1

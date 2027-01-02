@@ -55,6 +55,8 @@ def main():
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--auto-reboot", default="360")
     ap.add_argument("--vc-text", action="store_true")
+    ap.add_argument("--supplicant", type=Path, default=None)
+    ap.add_argument("--supplicant-cdhash", type=Path, default=None)
     args = ap.parse_args()
 
     data = args.base_img.read_bytes()
@@ -93,7 +95,7 @@ def main():
     boot_args = [a for a in bc["board"]["boot_args"] if a != "boot-payload-release=1"]
     boot_args = ["timebase-hz=19200000" if a.startswith("timebase-hz=") else a for a in boot_args]
     boot_args = [a for a in boot_args if not a.startswith("data-persist=") and not a.startswith("opd2513-auto-reboot=")]
-    boot_args += ["data-persist=2", f"opd2513-auto-reboot={args.auto_reboot}"]
+    boot_args += ["data-persist=2", "window-auto=0", f"opd2513-auto-reboot={args.auto_reboot}"]
     if args.vc_text and "vc-text=1" not in boot_args:
         boot_args.append("vc-text=1")
     argline = " ".join(boot_args)
@@ -216,6 +218,30 @@ def main():
             ents[arc_dest] = (0o644, raw_fw)
             print(f"Injected addon firmware {arc_dest}: {len(raw_fw)} B", flush=True)
 
+        sup_cdhash = None
+        if args.supplicant is not None:
+            import plistlib
+            assert args.supplicant.is_file() and args.supplicant.stat().st_size > 100000, args.supplicant
+            assert args.supplicant_cdhash and args.supplicant_cdhash.is_file(), "missing --supplicant-cdhash"
+            sup_cdhash = args.supplicant_cdhash.read_text(encoding="utf-8").strip()
+            assert re.fullmatch(r"[0-9a-f]{40}", sup_cdhash), sup_cdhash
+            ents["bin/unixnu-wpa_supplicant"] = (0o755, args.supplicant.read_bytes())
+            shell_cmd = (
+                'd=/private/var/tmp/wpa_ctrl; /bin/mkdir -p "$d" 2>/dev/null; '
+                'c=/private/var/tmp/unixnu-wpa_supplicant.conf; '
+                'if [ ! -f "$c" ]; then /usr/bin/printf "ctrl_interface=/private/var/tmp/wpa_ctrl\\nap_scan=1\\n" > "$c"; fi; '
+                'exec /private/var/ngpu/bin/unixnu-wpa_supplicant -D sheng -i en0 -c "$c" -f /private/var/tmp/unixnu-wpa_supplicant.log'
+            )
+            plist_bytes = plistlib.dumps({
+                "Label": "org.unixnu.wifi.supplicant",
+                "ProgramArguments": ["/bin/sh", "-c", shell_cmd],
+                "RunAtLoad": True,
+                "KeepAlive": True,
+                "ThrottleInterval": 10,
+            }, fmt=plistlib.FMT_XML)
+            ents["Library/LaunchDaemons/org.unixnu.wifi.supplicant.plist"] = (0o644, plist_bytes)
+            print(f"Injected unixnu-wpa_supplicant ({len(args.supplicant.read_bytes())} B) + LaunchDaemon, CDHash={sup_cdhash}", flush=True)
+
         new_files[addon_key] = ft.build_addon(ents)
         print(f"Packed new bundle {n_bf} files + air-cache preserved -> total addon entries={len(ents)}", flush=True)
 
@@ -230,7 +256,8 @@ def main():
         new_tr = tdp / "new.trust"
         tappend = args.scripts_root / "trust-append-module.py"
         assert tappend.is_file(), tappend
-        subprocess.run([sys.executable, str(tappend), str(old_tr), str(new_tr), cdhash], check=True, env=env)
+        hashes = [cdhash] + ([sup_cdhash] if sup_cdhash else [])
+        subprocess.run([sys.executable, str(tappend), str(old_tr), str(new_tr), *hashes], check=True, env=env)
         new_files[trust_key] = new_tr.read_bytes()
 
         # Update unixnu.toml args

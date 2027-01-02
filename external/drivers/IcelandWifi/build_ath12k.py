@@ -30,6 +30,21 @@ AR = _find_tool('ar', '/opt/unixnu-linux/CommandLineTools/usr/bin/ar')
 
 def patch_peach_pci(MODULE: Path, WORK: Path):
     """Patch generated out/ath12k-src/wifi7/pci.c (never deps/linux!) to match Peach 0x110e as QCC2072_HW10."""
+    # reg.c: on WCN7860 Peach firmware sends reg info events for phy_id 0 and phy_id 1 while num_radios=1
+    # and num_rxdma_per_pdev=1; upstream returns FALLBACK for pdev_idx=1 which triggers WARN_ON and a
+    # firmware reg-domain fallback. Return DROP for non-primary pdev so phy0 default regd stays intact.
+    reg_orig = MODULE / 'deps/linux/drivers/net/wireless/ath/ath12k/reg.c'
+    reg_dst = WORK / 'ath12k-src/reg.c'
+    rs = reg_orig.read_text()
+    if 'peach phy1 reg DROP' not in rs:
+        old_reg_fb = "\t\tif (ab->hw_params->single_pdev_only &&\n\t\t    pdev_idx < ab->hw_params->num_rxdma_per_pdev)\n\t\t\treturn ATH12K_REG_STATUS_DROP;\n\t\telse\n\t\t\treturn ATH12K_REG_STATUS_FALLBACK;"
+        new_reg_fb = "\t\tif (ab->hw_params->single_pdev_only &&\n\t\t    pdev_idx < ab->hw_params->num_rxdma_per_pdev)\n\t\t\treturn ATH12K_REG_STATUS_DROP;\n\t\telse { /* peach phy1 reg DROP: ignore non-primary phy in single-pdev mode */\n\t\t\treturn ATH12K_REG_STATUS_DROP;\n\t\t}"
+        assert rs.count(old_reg_fb) == 1, f'reg.c anchor count={rs.count(old_reg_fb)}'
+        rs = rs.replace(old_reg_fb, new_reg_fb, 1)
+        if reg_dst.is_symlink() or reg_dst.exists():
+            reg_dst.unlink()
+        reg_dst.write_text(rs)
+        print('Applied Peach phy1 regulatory DROP fix to reg.c', flush=True)
     orig = MODULE / 'deps/linux/drivers/net/wireless/ath/ath12k/wifi7/pci.c'
     dst = WORK / 'ath12k-src/wifi7/pci.c'
     s = orig.read_text()

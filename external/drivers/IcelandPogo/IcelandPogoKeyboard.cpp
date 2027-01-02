@@ -576,16 +576,23 @@ bool isolatedUartTest(PogoContext &ctx) {
 }
 
 void waitForAttach(PogoContext &ctx, bool rearm) {
-    unsigned stable = 0;
-    while (stable < 6u) {
-        const bool high = rd32(ctx.tlmmWake.va, 4u) & 1u;
-        stable = high == rearm ? stable + 1u : 0u;
-        if (rearm && stable == 6u) {
-            rearm = false;
-            stable = 0;
+    // GPIO151 high is the ready/attached level required by sendGeneral(). The old code waited for
+    // high == rearm with rearm=false on first entry (i.e. waited for pin LOW forever when attached).
+    // Fix: debounce high for 6 samples (~120 ms) or exit after a 1.5 s timeout so power/RX always start.
+    (void)rearm;
+    unsigned stableHigh = 0;
+    const uint64_t start = nowMs();
+    while (nowMs() - start < 1500u) {
+        const bool high = (rd32(ctx.tlmmWake.va, 4u) & 1u) != 0u;
+        stableHigh = high ? (stableHigh + 1u) : 0u;
+        if (stableHigh >= 6u) {
+            iceland_power_log("iceland-pogo: attach ready gpio151=1 after %ums\n", (unsigned)(nowMs() - start));
+            return;
         }
-        IOSleep(stable ? 20 : 100);
+        IOSleep(20);
     }
+    iceland_power_log("iceland-pogo: attach gate timeout 1500ms gpio151=%u -> probing UART anyway\n",
+                      rd32(ctx.tlmmWake.va, 4u) & 1u);
 }
 
 bool waitForRxIdle(PogoContext &ctx) {

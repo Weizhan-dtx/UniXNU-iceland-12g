@@ -29,7 +29,7 @@ uint32_t iceland_dpu_dfps_hz(void) __attribute__((weak_import));
 int iceland_dpu_dfps_idle_set(bool enterIdle) __attribute__((weak_import));
 int iceland_dpu_dfps_vfp_step(bool enterIdle) __attribute__((weak_import));
 volatile uint32_t iceland_thermal_unlock = 0u;
-volatile uint32_t iceland_perf_mode = 2u; // default Performance for responsive UI (override via iceland-perf-mode=0..3)
+volatile uint32_t iceland_perf_mode = 3u; // default Mode 3 Extreme (author's 4.608GHz+1200MHz tuned profile; override via iceland-perf-mode=0..3)
 volatile uint32_t iceland_vsync_pace_hz = 0u; // 0=省电(PowerSave), 1=均衡(Balanced), 2=性能(Performance), 3=极致(Extreme)
 void iceland_power_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void iceland_cpufreq_probe(void);
@@ -781,6 +781,12 @@ void cpufreqWorker(void *arg, wait_result_t) {
         }
         iceland_power_log("[cpufreq] SM8850P dual-cluster DVFS active (load_telemetry=%d d0_max=%uMHz d1_sust=%uMHz d1_boost=%uMHz)\n",
                           hasCpuLoad ? 1 : 0, domMHz(0, domTarget[0]), domMHz(1, domTarget[1]), domMHz(1, domBoostLvl[1]));
+        {
+            extern "C" { extern uint64_t max_mem; extern uint64_t max_mem_actual; }
+            iceland_power_log("[cpufreq] RAM max_mem=%llu max_mem_actual=%llu (%llu.%02llu GiB)\n",
+                              (unsigned long long)max_mem, (unsigned long long)max_mem_actual,
+                              (unsigned long long)(max_mem >> 30), (unsigned long long)(((max_mem & ((1ULL<<30)-1)) * 100) >> 30));
+        }
         __atomic_store_n(&gCpuWorkerReady, 1u, __ATOMIC_RELEASE);
 
         for (;;) {
@@ -993,7 +999,7 @@ void cpufreqWorker(void *arg, wait_result_t) {
                 if (!domTarget[d]) continue;
                 uint32_t effCap = thermalCap[d];
                 if (perfMax && d == 1u && domBoostLvl[1] > domTarget[1] &&
-                    thermalCap[1] >= domTarget[1] && !wakeQuiet && !bootCap && lastBattT < 415) {
+                    thermalCap[1] >= domTarget[1] && lastBattT < 415) {
                     const int32_t pt = __atomic_load_n(&gCpuLiveTempDeci[1], __ATOMIC_RELAXED);
                     const int32_t mt = __atomic_load_n(&gCpuLiveTempDeci[0], __ATOMIC_RELAXED);
                     if (pt < 930 && mt < 900 && lastBattT < 405) effCap = domBoostLvl[1];          // 4608 MHz
@@ -1350,7 +1356,7 @@ extern "C" void iceland_cpufreq_sleep(bool entering) {
 
 extern "C" void iceland_input_boost(uint32_t ms) {
     if (__atomic_load_n(&gCpuSleepLocked, __ATOMIC_ACQUIRE) != 0u) return;
-    const uint64_t until = nowNs() + (uint64_t)ms * 1000000ULL;
+    const uint64_t until = nowNs() + (uint64_t)(ms + 120u) * 1000000ULL;
     uint64_t prev = __atomic_load_n(&gInputBoostUntilNs, __ATOMIC_RELAXED);
     if (until > prev) {
         __atomic_store_n(&gInputBoostUntilNs, until, __ATOMIC_RELEASE);
@@ -1359,7 +1365,7 @@ extern "C" void iceland_input_boost(uint32_t ms) {
         }
     }
     if (&iceland_gpu_input_boost) {
-        iceland_gpu_input_boost(ms > 200u ? 200u : ms);
+        iceland_gpu_input_boost(ms + 150u);
     }
 }
 

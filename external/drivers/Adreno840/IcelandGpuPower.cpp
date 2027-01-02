@@ -1177,18 +1177,18 @@ static void gpuDcvsThread(void *, wait_result_t) {
         const uint32_t wakeGpuCap = (topMax >= 10u) ? 10u : topMax;
         uint32_t top = (thermalTop < topMax) ? thermalTop : topMax;
         if (lpmOn && lpmCapLvl < top) top = lpmCapLvl;
-        else if (perfHi && perfCapLvl < top) top = perfCapLvl;
-        else if (!perfMax && uiFloorLvl < top) top = uiFloorLvl;
+        else if (perfHi || perfMax) { if (perfCapLvl < top) top = perfCapLvl; }
+        else if (uiFloorLvl < top) top = uiFloorLvl;
         if (bootQuiet && uiFloorLvl < top) top = uiFloorLvl;
         if (wakeQuiet && wakeGpuCap < top) top = wakeGpuCap;
         const bool inputActive = (t < __atomic_load_n(&gGpuInputBoostUntil, __ATOMIC_ACQUIRE));
-        const bool uiActive = inputActive || (uiBurstActive && smoothBusy >= 15u);
+        const bool uiActive = inputActive || (uiBurstActive && smoothBusy >= ((perfHi || perfMax) ? 8u : 15u));
         static uint64_t sPerfMaxGpuHoldUntil = 0;
         if (perfMax && (smoothBusy >= 18u || (uiBurstActive && smoothBusy >= 15u))) {
             sPerfMaxGpuHoldUntil = t + uiBurstTicks * 2; // Extreme (Mode 3) untouched: 1.0 s 1200 MHz hold
         }
         const bool perfMaxGpuActive = perfMax && (t < sPerfMaxGpuHoldUntil);
-        uint32_t floor = minLevel;
+        uint32_t floor = perfHi ? uiBalFloorLvl : minLevel;
         const uint32_t activeUiLvl = perfMax ? uiDragFloorLvl
                                    : (perfHi ? uiPerfFloorLvl
                                    : (lpmOn ? uiLpmFloorLvl : uiBalFloorLvl));

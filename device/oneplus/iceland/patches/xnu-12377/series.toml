@@ -135,7 +135,7 @@ origin = "UniXNU-iceland:patches/xnu-12377/iceland-vm16k.patch"
 
 [[patch]]
 file = "iceland-vm16k-2bank-15gb.patch"
-sha256 = "13c9a711557e5af6493f33d2c36a2a579c6cad4672ce81d545ebdf410e3dcf18"
+sha256 = "341d0808fd2619e098df3199498fac411cda8b666bb9fab2ddbf4d4950b5fd88"
 reason = "Two-bank arm_vm_outside adoption (~15 GiB RAM on OPD2513) rebased onto UCK + macos27.toml."
 owner = "zhangxucheng018"
 review_when = "Re-evaluate on UCK upgrade or when equivalent upstream/SoC support lands"
