@@ -1661,7 +1661,7 @@ void gpuThread(void *argument, wait_result_t) {
             uint64_t prevBusy = gpuDcvsBusyTicks();
             uint64_t prevT = mach_absolute_time();
             uint32_t prevSub = 0;
-            for (unsigned tick = 1; tick <= 60; ++tick) {
+            for (unsigned tick = 1; tick <= 160; ++tick) {
                 IOSleep(3000);
                 const auto &d = native_adreno_metal_diag;
                 uint32_t sub = 0, ret = 0;
@@ -1678,13 +1678,16 @@ void gpuThread(void *argument, wait_result_t) {
                 prevSub = sub;
                 const uint32_t curLvl = gDcvsLevel ? gDcvsLevel : gM6.t.perf_index;
                 const uint32_t curMhz = curLvl < IHF_GPU_LEVELS ? (ihf_gpu_levels[curLvl].khz / 1000u) : 0u;
-                char line[360];
+                uint32_t ct[8] = {};
+                if (&iceland_cpu_telemetry) iceland_cpu_telemetry(ct);
+                char line[384];
                 snprintf(line, sizeof line,
-                         "[gpu] live t=%us mhz=%u(L%u,bw=%u) busy=%u%% sub=%u(+%u) ret=%u opens=%u ext=%u(sel=%u,st=0x%x) opener=%s irq=%u fat=0x%x\n",
+                         "[gpu] live t=%us mhz=%u(L%u,bw=%u) busy=%u%% sub=%u(+%u) ret=%u opens=%u ext=%u(sel=%u,st=0x%x) opener=%s irq=%u fat=0x%x cpu=%u/%u(u=%u/%u)\n",
                          tick * 3u, curMhz, curLvl, gM6.t.bw_index, busyPct > 100u ? 100u : busyPct,
                          sub, dSub, ret, d.opens,
                          d.ext_entries, d.ext_selector, d.ext_status,
-                         d.opener[0], (unsigned)gIrqCount, (unsigned)gIrqFatalStatus);
+                         d.opener[0], (unsigned)gIrqCount, (unsigned)gIrqFatalStatus,
+                         ct[0], ct[4], ct[2], ct[6]);
                 opdPuts(line);
                 if (d.report[0] || d.report2[0]) {
                     snprintf(line, sizeof line, "[gpu] rep1='%s' rep2='%s'\n", d.report, d.report2);

@@ -645,7 +645,7 @@ void fbStatsReport(void *, wait_result_t) {
     uint64_t freq = 19200000ULL;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
     if (!freq) freq = 19200000ULL;
-    for (unsigned round = 1; round <= 40; ++round) {
+    for (unsigned round = 1; round <= 96; ++round) {
         IOSleep(5000);
         if (round < 7 && !native_legacy_swap_validation_calls && !native_legacy_transfer_calls) continue;
         uint32_t nonzero = 0, sampleMid = 0;
