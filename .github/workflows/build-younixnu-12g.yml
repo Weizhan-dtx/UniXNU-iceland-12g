@@ -86,7 +86,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" /opt/unixnu-linux
 
       - name: Restore /opt/unixnu-linux cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /opt/unixnu-linux
           key: unixnu-tc-linux-llvm58c46bae-cctools1030.6.3-v1
@@ -109,8 +109,15 @@ jobs:
           sudo env PATH="$PATH" TMPDIR=/var/tmp python3 "$TC_SCRIPT" /opt/unixnu-linux --package-manager apt --llvm-config "$LLVM_CFG" -j "$(nproc)"
           sudo chown -R "$(id -u):$(id -g)" /opt/unixnu-linux
           # Verify critical cross tools
-          ls -la /opt/unixnu-linux/llvm/bin/clang /opt/unixnu-linux/CommandLineTools/usr/bin/ld /opt/unixnu-linux/CommandLineTools/usr/bin/iig 2>/dev/null || ls -la /opt/unixnu-linux/XcodeDefault.xctoolchain/usr/bin/iig
+          ls -la /opt/unixnu-linux/llvm/bin/clang /opt/unixnu-linux/CommandLineTools/usr/bin/ld 2>/dev/null || true
+          ls -la /opt/unixnu-linux/XcodeDefault.xctoolchain/usr/bin/iig
           ls -la /usr/bin/xcrun /usr/bin/plutil /usr/bin/codesign
+
+      - name: Save toolchain cache immediately after build
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/unixnu-linux
+          key: unixnu-tc-linux-llvm58c46bae-cctools1030.6.3-v1
 
       - name: Install host LLVM objcopy, lld, meson and Rust target
         shell: bash
@@ -270,7 +277,7 @@ jobs:
         run: |
           set +e
           mkdir -p "$RUNNER_TEMP/fail-logs"
-          find "$WS_DIR" -name "*.log" -type f 2>/dev/null | head -100 | while read f; do
+          find "$WS_DIR" -path "$WS_DIR/external/unixnu-iceland/evidence" -prune -o -name "*.log" -type f 2>/dev/null | head -100 | while read f; do
             cp "$f" "$RUNNER_TEMP/fail-logs/$(echo "$f" | md5sum | cut -c1-8)_$(basename "$f")" 2>/dev/null
           done
           ls -la "$RUNNER_TEMP/fail-logs"

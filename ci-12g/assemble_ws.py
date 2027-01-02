@@ -142,10 +142,18 @@ def main():
         shutil.copyfile(hits[0], expected_dtsi)
         print("Copied sm8850.dtsi to", expected_dtsi, flush=True)
 
-    print("=== 3. Fetch upstream driver/kit components referenced by components.toml ===", flush=True)
+    print("=== 3. Fetch ONLY upstream components required by this product ===", flush=True)
     cat = tomllib.loads((ws / "external/unixnu/components.toml").read_text(encoding="utf-8"))
-    for comp in cat["component"]:
-        cid = comp["id"]
+    prod = tomllib.loads((ws / "device/oneplus/iceland/products.toml").read_text(encoding="utf-8"))["product"][0]
+    rel_mac = prod["releases"]["macos27"]
+    need_set = set(rel_mac["components"])
+    for a in rel_mac.get("archive_order", []):
+        if isinstance(a, str) and a.startswith("component:"):
+            need_set.add(a[len("component:"):])
+
+    cat_by_id = {c["id"]: c for c in cat["component"]}
+    for cid in sorted(need_set):
+        comp = cat_by_id[cid]
         repo_url = comp.get("repository") or ""
         if repo_url.startswith("local://"):
             continue
@@ -160,11 +168,7 @@ def main():
         git_clone_checkout(repo_url, rev, dest)
         print(f"  {cid}: fetched {repo_url} @ {rev} -> {dest}", flush=True)
 
-    # Ensure every component in product's list exists in ws/external/drivers or ws/external/kits
-    prod = tomllib.loads((ws / "device/oneplus/iceland/products.toml").read_text(encoding="utf-8"))["product"][0]
-    need_ids = prod["releases"]["macos27"]["components"]
-    cat_by_id = {c["id"]: c for c in cat["component"]}
-    for cid in need_ids:
+    for cid in sorted(need_set):
         c = cat_by_id[cid]
         sub = "drivers" if c.get("kind", "driver") == "driver" else "kits"
         assert (ws / "external" / sub / cid).is_dir(), f"Missing required component dir for {cid}"
