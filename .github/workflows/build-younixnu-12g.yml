@@ -124,7 +124,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -y
-          sudo apt-get install -y llvm lld python3-mako python3-yaml patchelf file
+          sudo apt-get install -y llvm lld python3-mako python3-yaml patchelf file \
+            device-tree-compiler unifdef ninja-build flex bison pkg-config mtools cpio lz4
           OBJCOPY_BIN=$(command -v llvm-objcopy || command -v llvm-objcopy-18)
           LD64_LLD_BIN=$(command -v ld64.lld || command -v ld64.lld-18)
           echo "OBJCOPY_BIN=$OBJCOPY_BIN" >> "$GITHUB_ENV"
@@ -149,8 +150,54 @@ jobs:
           set -euo pipefail
           python3 -X utf8 ci-12g/assemble_ws.py --repo "$GITHUB_WORKSPACE" --ws "$WS_DIR"
 
+      - name: Prepare unit firmware inputs (inputs/gpu-fw, inputs/touch-fw)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$WS_DIR/inputs/gpu-fw" "$WS_DIR/inputs/touch-fw" "$RUNNER_TEMP/fw-v1" "$RUNNER_TEMP/fw-v1-x"
+          gh release download firmware-v1 --repo "$GITHUB_REPOSITORY" --pattern opd2513-firmware.tar.gz --dir "$RUNNER_TEMP/fw-v1"
+          tar -xzf "$RUNNER_TEMP/fw-v1/opd2513-firmware.tar.gz" -C "$RUNNER_TEMP/fw-v1-x"
+          python3 - <<'PY'
+          import os, shutil
+          from pathlib import Path
+          ws = Path(os.environ["WS_DIR"])
+          ext = Path(os.environ["RUNNER_TEMP"]) / "fw-v1-x"
+          # Accept either <extract>/inputs/<sub>/<f> or <extract>/<sub>/<f>
+          base = ext / "inputs" if (ext / "inputs").is_dir() else ext
+          shutil.copyfile(base / "gpu-fw/gen80200_zap.mbn", ws / "inputs/gpu-fw/gen80200_zap.mbn")
+          shutil.copyfile(base / "touch-fw/FW_NT36536_HUAXING.img", ws / "inputs/touch-fw/FW_NT36536_HUAXING.img")
+          print("Copied unit zap.mbn and touch FW from firmware-v1 release")
+          PY
+          curl -fL --retry 3 -o "$WS_DIR/inputs/gpu-fw/gen80200_gmu.bin" \
+            "https://raw.githubusercontent.com/mzakamin-hub/iceland-firmware/6fdbbe3a60449e71e603743df66b2115203f1964/root/usr/lib/firmware/iceland-gpu-stock/qcom/gen80200_gmu.bin"
+          curl -fL --retry 3 -o "$WS_DIR/inputs/gpu-fw/gen80200_sqe.fw" \
+            "https://raw.githubusercontent.com/mzakamin-hub/iceland-firmware/6fdbbe3a60449e71e603743df66b2115203f1964/root/usr/lib/firmware/iceland-gpu-stock/qcom/gen80200_sqe.fw"
+          curl -fL --retry 3 -o "$WS_DIR/inputs/gpu-fw/gen80200_aqe.fw" \
+            "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/qcom/gen80200_aqe.fw?id=9a2a3333228a853a6e1f0fbb4ce0176335c337df"
+          python3 - <<'PY'
+          import hashlib, os
+          from pathlib import Path
+          g = Path(os.environ["WS_DIR"]) / "inputs/gpu-fw"
+          t = Path(os.environ["WS_DIR"]) / "inputs/touch-fw"
+          want = {
+              g / "gen80200_gmu.bin": "7e2f9381dbae6ba3eda632e51e07377a90a9549e2e164a033255ab4ecd431ba8",
+              g / "gen80200_sqe.fw": "1f1c7bae8050a9910902ec42b3d741ff3a68bc21114dea966a502ade2a9b606d",
+              g / "gen80200_aqe.fw": "ed7916ca84e663d63fa94b0d40cc8c222e362e6cff860c539a8cca30d3721b68",
+              g / "gen80200_zap.mbn": "6b2a536c005678d8acb283030a4edf694f0eb15130e16c9e818b52651905200d",
+              t / "FW_NT36536_HUAXING.img": "768ffdf8731a3185b4bcca786422f748c235c97d762ca3f92be1d12e3876b20c",
+          }
+          for p, h in want.items():
+              raw = p.read_bytes()
+              got = hashlib.sha256(raw).hexdigest()
+              assert got == h, f"{p}: sha {got} != {h}"
+              print(f"OK {p.name}: {len(raw)} B sha256={got}")
+          PY
+
       - name: Build kernel (m dtb && m kernel)
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd "$WS_DIR"
@@ -164,9 +211,12 @@ jobs:
           export CROSS_CLANG="$UNIXNU_TOOLCHAIN/llvm/bin/clang"
           export CROSS_EXTRA_FLAGS="-fptrauth-function-pointer-type-discrimination -mllvm -disable-atexit-based-global-dtor-lowering"
           export CCC_OVERRIDE_OPTIONS="# +-Wno-missing-designated-field-initializers +-Wno-unused-but-set-global"
+          export UNIXNU_SDKROOT="$WS_DIR/out/uni_iceland-macos27/global__reference/kernel/legacy-tree/.cache/fakeroot"
+          export XNU_TOOLCHAIN_BIN="$CLT_PREFIX/bin $XCTOOLCHAIN_PREFIX/bin"
+          export UNIXNU_PLATFORM_PATH="$WS_DIR/out/uni_iceland-macos27/global__reference/kernel/legacy-tree/.cache/fakeroot/Platforms/iPhoneOS.platform"
           unset ICELAND_ATH12K_OBJS_DIR
           source build/envsetup.sh
-          lunch uni_iceland-macos27
+          lunch uni_iceland-macos27-reference
           m -j"$(nproc)" dtb
           m -j"$(nproc)" kernel
           ls -lh out/uni_iceland-macos27/global__reference/kernel/obj/ out/uni_iceland-macos27/global__reference/dtb/
@@ -211,11 +261,16 @@ jobs:
           print("NativeMetal source prepared with public overlay")
           PY
 
-          # 2. Mesa source + IR3 static libraries
+          # 2. Mesa source + IR3 static libraries (official Mesa GitLab archive; GitHub mirror lacks this commit)
           MESA_SRC="$RUNNER_TEMP/mesa-src"
           MESA_OUT="$RUNNER_TEMP/mesa-ir3-build"
-          git clone --no-tags --no-checkout --quiet https://github.com/Mesa3D/mesa.git "$MESA_SRC"
-          git -C "$MESA_SRC" checkout -q --detach 85fda3b36405bcaea8bffc64aa4f2651dc90770d
+          MESA_SHA="85fda3b36405bcaea8bffc64aa4f2651dc90770d"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/mesa-$MESA_SHA.tar.gz" \
+            "https://gitlab.freedesktop.org/mesa/mesa/-/archive/$MESA_SHA/mesa-$MESA_SHA.tar.gz"
+          rm -rf "$MESA_SRC" "$RUNNER_TEMP/mesa-x"
+          mkdir -p "$RUNNER_TEMP/mesa-x"
+          tar -xzf "$RUNNER_TEMP/mesa-$MESA_SHA.tar.gz" -C "$RUNNER_TEMP/mesa-x"
+          mv "$RUNNER_TEMP/mesa-x/mesa-$MESA_SHA" "$MESA_SRC"
           (cd "$MESA_SRC" && meson subprojects download || true)
           python3 "$GITHUB_WORKSPACE/tools/build_mesa_ir3_macos27.py" \
             --mesa-src "$MESA_SRC" --out "$MESA_OUT" \
