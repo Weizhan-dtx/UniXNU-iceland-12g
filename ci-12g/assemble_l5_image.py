@@ -86,12 +86,11 @@ def main():
     print(f"New kernel: {k_src} ({k_src.stat().st_size} B), New ADT: {adt_src} ({adt_src.stat().st_size} B)", flush=True)
 
     bc = tomllib.loads(args.board_toml.read_text(encoding="utf-8"))
-    boot_args = [a for a in bc["board"]["boot_args"]
-                 if a not in ("offline-key-events=1", "cs-lazy=1", "boot-payload-release=1",
-                              "interrupt-masked-debug-mode=0", "sched_preemption_disable_debug_mode=0")]
-    # Ensure timebase-hz=19200000 (hardware timer clock in sm8850.dtsi & author logs)
+    # Keep ALL author BoardConfig boot_args intact (no data-reset, no LBA/GPT override, author native Dynamic cpufreq=2 & 144Hz).
+    boot_args = list(bc["board"]["boot_args"])
     boot_args = ["timebase-hz=19200000" if a.startswith("timebase-hz=") else a for a in boot_args]
-    boot_args += ["stderr-log=1", f"opd2513-auto-reboot={args.auto_reboot}"]
+    boot_args = [a for a in boot_args if not a.startswith("data-persist=") and not a.startswith("opd2513-auto-reboot=")]
+    boot_args += ["data-persist=2", "stderr-log=1", f"opd2513-auto-reboot={args.auto_reboot}"]
     argline = " ".join(boot_args)
     print(f"boot-args ({len(argline.encode('utf-8'))} bytes): {argline}", flush=True)
     assert len(argline.encode("utf-8")) < 980, len(argline.encode("utf-8"))

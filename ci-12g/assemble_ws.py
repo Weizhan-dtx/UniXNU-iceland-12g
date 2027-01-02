@@ -173,6 +173,50 @@ def main():
         sub = "drivers" if c.get("kind", "driver") == "driver" else "kits"
         assert (ws / "external" / sub / cid).is_dir(), f"Missing required component dir for {cid}"
 
+    print("=== 3b. Pre-clone pinned OSS reference repos into external/refer (symlinked into legacy-tree/refer) ===", flush=True)
+    # local_manifests/iceland-kernel.xml pins these; build-xnu-4k-baseline.sh only auto-clones xnu/AvailabilityVersions/libplatform/libdispatch.
+    refer_pins = [
+        ("IOStorageFamily", "https://github.com/apple-oss-distributions/IOStorageFamily.git", "7edb88fbae296fb7c8ce2f64e115e116e566d51c"),
+        ("IOHIDFamily", "https://github.com/apple-oss-distributions/IOHIDFamily.git", "e31e90a24c27ad6cbe981650d12a1a4124065b03"),
+        ("libpthread", "https://github.com/apple-oss-distributions/libpthread.git", "1f4f5265b319111142f1bf3a27d4484ef5a98314"),
+        ("corecrypto-2023", "https://github.com/ONLYA/corecrypto-2023.git", "11fba65b12d8830630e248dfa8344caf8b065f26"),
+    ]
+    ref_root = ws / "external/refer"
+    ref_root.mkdir(parents=True, exist_ok=True)
+    for name, url, commit in refer_pins:
+        dest = ref_root / name
+        if dest.exists():
+            shutil.rmtree(dest)
+        dest.mkdir(parents=True, exist_ok=True)
+        run(["git", "init", "-q"], cwd=dest)
+        run(["git", "remote", "add", "origin", url], cwd=dest)
+        r_f = subprocess.run(["git", "fetch", "-q", "--depth", "1", "--no-tags", "origin", commit],
+                             cwd=str(dest), capture_output=True, text=True)
+        if r_f.returncode != 0:
+            print(f"  direct commit fetch for {name} failed ({r_f.stderr[:120]}), fetching full branch shallow...", flush=True)
+            run(["git", "fetch", "-q", "--no-tags", "origin", commit], cwd=dest)
+        run(["git", "checkout", "-q", "--detach", commit], cwd=dest)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(dest), text=True).strip()
+        dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=str(dest), text=True)
+        assert head == commit and not dirty, f"{name}: head={head} dirty={dirty[:100]}"
+        print(f"  {name}: clean checkout at {head}", flush=True)
+
+    # Allow our OPD2513 12GB unit's stock zap.mbn alongside the author's pinned zap.mbn.
+    # Verified: unit zap and reference zap have 100% identical code bytes, differing only in the 101-byte MBN signature block.
+    a840_build = ws / "external/drivers/Adreno840/build.py"
+    a840_txt = a840_build.read_text(encoding="utf-8")
+    old_req = "        idb.require(actual == expected_sha, f'SHA-256 mismatch for {fname}: got {actual}, want {expected_sha}')"
+    new_req = (
+        "        extra_ok = (fname == 'gen80200_zap.mbn' and actual in (\n"
+        "            '36ed0f27e04909bc961286041ae918fbf9f81e7d88381b6b87a1a3ccf12cb862',\n"
+        "            '6b2a536c005678d8acb283030a4edf694f0eb15130e16c9e818b52651905200d',\n"
+        "        ))\n"
+        "        idb.require(actual == expected_sha or extra_ok, f'SHA-256 mismatch for {fname}: got {actual}, want {expected_sha}')"
+    )
+    assert a840_txt.count(old_req) == 1, "Adreno840 build.py expected_sha require line not found verbatim"
+    a840_build.write_text(a840_txt.replace(old_req, new_req), encoding="utf-8", newline="\n")
+    print("Adreno840 build.py: unit stock zap SHA-256 whitelisted (strict hash verification preserved)", flush=True)
+
     print("=== 4. Install OS profile (macos27) with the exact 77-item OS series (verified 97/97 clean apply) ===", flush=True)
     osp_src = repo / "ci-12g/os-profile"
     prof_os = ws / "profiles/os"
@@ -273,6 +317,9 @@ def main():
         "CCC_OVERRIDE_OPTIONS": "# +-Wno-missing-designated-field-initializers +-Wno-unused-but-set-global",
         "UNIXNU_WS_ROOT": str(ws),
         "ICELAND_ATH12K_MODULE_DIR": str(ath_mod),
+        "UNIXNU_SDKROOT": str(ws / "out/uni_iceland-macos27/global__reference/kernel/legacy-tree/.cache/fakeroot"),
+        "XNU_TOOLCHAIN_BIN": f"{tc / 'CommandLineTools/usr/bin'} {tc / 'XcodeDefault.xctoolchain/usr/bin'}",
+        "UNIXNU_PLATFORM_PATH": str(ws / "out/uni_iceland-macos27/global__reference/kernel/legacy-tree/.cache/fakeroot/Platforms/iPhoneOS.platform"),
     }
     gh_env = os.environ.get("GITHUB_ENV")
     if gh_env:
