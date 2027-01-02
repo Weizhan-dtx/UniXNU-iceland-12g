@@ -150,6 +150,8 @@ def main():
     for a in rel_mac.get("archive_order", []):
         if isinstance(a, str) and a.startswith("component:"):
             need_set.add(a[len("component:"):])
+    # Adreno740/NativeAdrenoAccelerator.cpp (compiled by Adreno840/build.py) includes ../AdrenoMetal/OriginalAcceleratorABI.h
+    need_set.add("AdrenoMetal")
 
     cat_by_id = {c["id"]: c for c in cat["component"]}
     for cid in sorted(need_set):
