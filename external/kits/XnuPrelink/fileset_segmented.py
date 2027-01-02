@@ -32,18 +32,28 @@ class SegmentedEmit(Emit):
         return self.layout.translate(native)
 
     def place_kernel(self):
-        self.layout = Layout(self.cache, self.native, self.closure)
+        self.layout = Layout(self.cache, self.native, self.closure, page_size=getattr(self, 'page_size', None))
+        self.report['page_size'] = self.layout.page_size
         self.report['segment_layout'] = self.layout.describe()
         self.fileoff = self.layout.placements['__TEXT'] - self.cache.base
         self.data.extend(bytes(self.layout.size - len(self.data)))
+        ro = getattr(self.layout, 'text_rodata', None)
         for segment in self.native.segments:
             if not segment['size']:
                 continue
             at = self.layout.placements[segment['name']] - self.cache.base
             span = self.layout.span(segment['name'])   # __TEXT stops below the next retained segment
             self.data[at:at + span] = bytes(span)
-            source, size = segment['fileoff'], min(segment['filesize'], span)
-            self.data[at:at + size] = self.native.data[source:source + size]
+            if ro is not None and segment['name'] == '__TEXT':
+                hdr_len = min(ro['header_end'], segment['filesize'], span)
+                self.data[at:at + hdr_len] = self.native.data[segment['fileoff']:segment['fileoff'] + hdr_len]
+                ro_at = ro['fileoff']
+                self.data[ro_at:ro_at + ro['filesize']] = bytes(ro['filesize'])
+                dst = ro_at + ro['copy_off']
+                self.data[dst:dst + ro['copy_len']] = self.native.data[ro['old_fileoff']:ro['old_fileoff'] + ro['copy_len']]
+            else:
+                source, size = segment['fileoff'], min(segment['filesize'], span)
+                self.data[at:at + size] = self.native.data[source:source + size]
         old_info = next(s for s in self.cache.segments if s['name'] == '__PRELINK_INFO')
         new_info = self.layout.roots['__PRELINK_INFO']
         self.data[new_info['fileoff']:new_info['fileoff'] + new_info['filesize']] = \
@@ -221,6 +231,7 @@ class SegmentedEmit(Emit):
     def patch_entry_header(self):
         rebuilt = []
         section_index = 0
+        ro = getattr(self.layout, 'text_rodata', None)
         for command, offset, length in self.native.commands:
             blob = bytearray(self.native.data[offset:offset+length])
             if command in (LC_DYLD_CHAINED_FIXUPS, 0x1d):
@@ -248,6 +259,21 @@ class SegmentedEmit(Emit):
                         value, = struct.unpack_from('<I', blob, s+field)
                         if value:
                             struct.pack_into('<I', blob, s+field, self.layout.file(value))
+                if ro is not None and name == '__TEXT' and count:
+                    # Keep the Mach-O header in __TEXT (nsects=0) and move relocated read-only
+                    # section_64 entries into an inner __NATIVE_RODATA segment so Mach-O tools
+                    # (llvm-nm, nm, otool) never see sections extending past __TEXT's shrunk span.
+                    moved_secs = bytes(blob[72:])
+                    text_hdr = bytearray(blob[:72])
+                    struct.pack_into('<I', text_hdr, 4, 72)
+                    struct.pack_into('<I', text_hdr, 64, 0)
+                    rebuilt.append(text_hdr)
+                    ro_hdr = struct.pack('<II16sQQQQIIII', LC_SEGMENT_64, 72 + len(moved_secs),
+                                         b'__NATIVE_RODATA'.ljust(16, b'\0'),
+                                         ro['va'], ro['size'], ro['fileoff'], ro['filesize'],
+                                         1, 1, count, 0)
+                    rebuilt.append(bytearray(ro_hdr + moved_secs))
+                    continue
             elif command == LC_SYMTAB:
                 symoff, nsyms, stroff, strsize = struct.unpack_from('<4I', blob, 8)
                 at = self.layout.file(symoff, nsyms*16)
@@ -284,12 +310,12 @@ class SegmentedEmit(Emit):
             rebuilt.append(blob)
         commands = b''.join(rebuilt)
         oldsize, = struct.unpack_from('<I', self.native.data, 20)
-        if len(commands) > oldsize:
+        available = max(oldsize, min(ro['split_off'], self.layout.span('__TEXT')) - 32) if ro is not None else oldsize
+        if len(commands) > available:
             raise ValueError('Native load commands exceed available header space')
-        self.data[self.fileoff+32:self.fileoff+32+oldsize] = commands + bytes(oldsize-len(commands))
+        write_len = max(oldsize, len(commands))
+        self.data[self.fileoff+32:self.fileoff+32+write_len] = commands + bytes(write_len-len(commands))
         struct.pack_into('<II', self.data, self.fileoff+16, len(rebuilt), len(commands))
-        outer_subtype, = struct.unpack_from('<I', self.data, 8)
-        struct.pack_into('<I', self.data, self.fileoff+8, outer_subtype)
         flags, = struct.unpack_from('<I', self.data, self.fileoff+24)
         struct.pack_into('<I', self.data, self.fileoff+24, flags | MH_DYLIB_IN_CACHE)
         # corecrypto authenticates the relocated __text bytes in a fileset.
@@ -370,8 +396,11 @@ class SegmentedEmit(Emit):
         for name, segment in self.layout.roots.items():
             if name in original_names:
                 continue
-            source = self.layout.segment(name)
-            maxprot, initprot = struct.unpack_from('<II', self.native.data, source['command_offset']+56)
+            if 'maxprot' in segment and 'initprot' in segment:
+                maxprot, initprot = segment['maxprot'], segment['initprot']
+            else:
+                source = self.layout.segment('__DATA' if name == '__NATIVE_DATA' else name)
+                maxprot, initprot = struct.unpack_from('<II', self.native.data, source['command_offset']+56)
             rebuilt.append(struct.pack('<II16sQQQQIIII', LC_SEGMENT_64, 72, name.encode().ljust(16,b'\0'),
                                        segment['va'], segment['size'], segment['fileoff'], segment['filesize'],
                                        maxprot, initprot, 0, 0))

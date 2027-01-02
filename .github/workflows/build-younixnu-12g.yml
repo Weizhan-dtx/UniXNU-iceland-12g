@@ -228,7 +228,9 @@ jobs:
           name: yn-kernel-dtb
           path: |
             ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/kernel/obj/kernel.macho
+            ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/kernel/obj/kernel.map.json
             ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/dtb/*.adt
+            ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/kernel/legacy-tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
           if-no-files-found: warn
 
       - name: Build Mesa IR3 libs and cross-compile NativeAdrenoMetal.bundle
