@@ -17625,6 +17625,11 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
             nm_v2_diag_logf("AIR compile failed fn=%s stage=%lu status=%d linked=%lu detail=%s",
                             fn->_name.UTF8String ?: "", (unsigned long)fn->_functionType,
                             (int)ast, (unsigned long)resolvedLinked.count, detail.UTF8String ?: "");
+            {
+                const char *dUtf = detail.UTF8String ?: "";
+                size_t dLen = strlen(dUtf);
+                nm_v2_send_kernel_line(0x7ffeu, dLen > 60 ? (dUtf + dLen - 60) : dUtf);
+            }
             nm_air_shader_free(&compiled);
             if (error) *error = nm_make_error(NM_V2_ERR_UNSUPPORTED, detail);
             return NO;
