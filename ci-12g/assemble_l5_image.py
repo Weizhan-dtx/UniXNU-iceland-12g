@@ -100,7 +100,27 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
         km_tmp = tdp / "kernel.macho"
-        km_tmp.write_bytes(k_src.read_bytes())
+        km_bytes = bytearray(k_src.read_bytes())
+        # DarwinBoot ParseKernel requires inner com.apple.kernel cpusubtype == top-level cpusubtype.
+        # Static MH_EXECUTE link emits 0x80000002 while IPSW collection header has 0xc0000002 (CPU_SUBTYPE_LIB64).
+        # Normalize cpusubtype before seal (header field is outside __text HMAC range; seal runs right after).
+        if struct.unpack_from("<I", km_bytes, 12)[0] == 12:
+            top_sub = struct.unpack_from("<I", km_bytes, 8)[0]
+            off = 32
+            end = 32 + struct.unpack_from("<I", km_bytes, 20)[0]
+            for _ in range(struct.unpack_from("<I", km_bytes, 16)[0]):
+                cmd, ln = struct.unpack_from("<II", km_bytes, off)
+                if cmd == 0x80000035:
+                    noff = struct.unpack_from("<I", km_bytes, off + 24)[0]
+                    nm = bytes(km_bytes[off + noff: km_bytes.index(b"\0", off + noff)])
+                    if nm == b"com.apple.kernel":
+                        hdr = struct.unpack_from("<Q", km_bytes, off + 16)[0]
+                        old_sub = struct.unpack_from("<I", km_bytes, hdr + 8)[0]
+                        if old_sub != top_sub:
+                            struct.pack_into("<I", km_bytes, hdr + 8, top_sub)
+                            print(f"Normalized com.apple.kernel cpusubtype {old_sub:#x} -> {top_sub:#x} for DarwinBoot loader", flush=True)
+                off += ln
+        km_tmp.write_bytes(km_bytes)
         seal_py = args.scripts_root / "seal-source-crypto-kernel.py"
         assert seal_py.is_file(), seal_py
         env = dict(os.environ, UNIXNU_XNU_ARCH="arm64e")
