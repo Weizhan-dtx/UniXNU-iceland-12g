@@ -69,11 +69,11 @@ def parse_and_read_fat(fat):
     return files, dirs
 
 
-def build_fat200(files, dirs):
-    old_img = Path(r"D:/下载/workbuddy/2026-12-30-09-56-39/cloud-images-wsstack1/boot-opd2513-embedded.img").read_bytes()
-    do = zlib.decompressobj(16 + zlib.MAX_WBITS)
-    dec_old = do.decompress(old_img[4096:4096 + struct.unpack_from("<I", old_img, 8)[0]]) + do.flush()
-    fat_old200 = dec_old[TOFF + 16:TOFF + 16 + struct.unpack_from("<Q", dec_old, TOFF + 8)[0]]
+def build_fat200(files, dirs, template_fat=None):
+    """Build a clean 200 MiB FAT32 volume using the caller's FAT volume BPB/FSInfo template bytes."""
+    if template_fat is None:
+        raise ValueError("template_fat (bytes of a 200 MiB FAT32 volume) is required")
+    fat_old200 = template_fat
 
     bps = struct.unpack_from("<H", fat_old200, 11)[0]
     spc = fat_old200[13]

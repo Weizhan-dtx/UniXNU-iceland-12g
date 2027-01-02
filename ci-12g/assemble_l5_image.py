@@ -190,7 +190,7 @@ def main():
         assert len(toml_bytes) <= 8192, len(toml_bytes)
         new_files[toml_key] = toml_bytes
 
-        new_vol = ft.build_fat200(new_files, dirs)
+        new_vol = ft.build_fat200(new_files, dirs, template_fat=fat_old)
         back, _ = ft.parse_and_read_fat(new_vol)
         assert set(back.keys()) == set(new_files.keys())
         for kk in new_files:
