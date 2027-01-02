@@ -54,6 +54,7 @@ def main():
     ap.add_argument("--board-toml", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--auto-reboot", default="360")
+    ap.add_argument("--vc-text", action="store_true")
     args = ap.parse_args()
 
     data = args.base_img.read_bytes()
@@ -93,9 +94,11 @@ def main():
     boot_args = ["timebase-hz=19200000" if a.startswith("timebase-hz=") else a for a in boot_args]
     boot_args = [a for a in boot_args if not a.startswith("data-persist=") and not a.startswith("opd2513-auto-reboot=")]
     boot_args += ["data-persist=2", f"opd2513-auto-reboot={args.auto_reboot}"]
+    if args.vc_text and "vc-text=1" not in boot_args:
+        boot_args.append("vc-text=1")
     argline = " ".join(boot_args)
     print(f"boot-args ({len(argline.encode('utf-8'))} bytes): {argline}", flush=True)
-    assert len(argline.encode("utf-8")) <= 1005, len(argline.encode("utf-8"))
+    assert len(argline.encode("utf-8")) <= 1020, len(argline.encode("utf-8"))
 
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
@@ -106,20 +109,20 @@ def main():
         # Normalize cpusubtype before seal (header field is outside __text HMAC range; seal runs right after).
         if struct.unpack_from("<I", km_bytes, 12)[0] == 12:
             top_sub = struct.unpack_from("<I", km_bytes, 8)[0]
-            off = 32
-            end = 32 + struct.unpack_from("<I", km_bytes, 20)[0]
+            pl_off = 32
+            pl_end = 32 + struct.unpack_from("<I", km_bytes, 20)[0]
             for _ in range(struct.unpack_from("<I", km_bytes, 16)[0]):
-                cmd, ln = struct.unpack_from("<II", km_bytes, off)
+                cmd, ln = struct.unpack_from("<II", km_bytes, pl_off)
                 if cmd == 0x80000035:
-                    noff = struct.unpack_from("<I", km_bytes, off + 24)[0]
-                    nm = bytes(km_bytes[off + noff: km_bytes.index(b"\0", off + noff)])
+                    noff = struct.unpack_from("<I", km_bytes, pl_off + 24)[0]
+                    nm = bytes(km_bytes[pl_off + noff: km_bytes.index(b"\0", pl_off + noff)])
                     if nm == b"com.apple.kernel":
-                        hdr = struct.unpack_from("<Q", km_bytes, off + 16)[0]
-                        old_sub = struct.unpack_from("<I", km_bytes, hdr + 8)[0]
+                        ent_hdr_off = struct.unpack_from("<Q", km_bytes, pl_off + 16)[0]
+                        old_sub = struct.unpack_from("<I", km_bytes, ent_hdr_off + 8)[0]
                         if old_sub != top_sub:
-                            struct.pack_into("<I", km_bytes, hdr + 8, top_sub)
+                            struct.pack_into("<I", km_bytes, ent_hdr_off + 8, top_sub)
                             print(f"Normalized com.apple.kernel cpusubtype {old_sub:#x} -> {top_sub:#x} for DarwinBoot loader", flush=True)
-                off += ln
+                pl_off += ln
         km_tmp.write_bytes(km_bytes)
         seal_py = args.scripts_root / "seal-source-crypto-kernel.py"
         assert seal_py.is_file(), seal_py
@@ -147,7 +150,38 @@ def main():
 
         new_files[k_key] = new_kernel_bytes
         new_files[cjson_key] = crypto_json_bytes
-        new_files[adt_key] = adt_src.read_bytes()
+        adt_bytes = bytearray(adt_src.read_bytes())
+        def _adt_node_bounds(d, off):
+            npr, nch = struct.unpack_from("<II", d, off)
+            h_off = off
+            off += 8
+            props = []
+            node_name = ""
+            for _ in range(npr):
+                pn = bytes(d[off:off+32]).split(b"\0", 1)[0].decode("ascii", "replace")
+                sz = struct.unpack_from("<I", d, off + 32)[0]
+                if pn == "name":
+                    node_name = bytes(d[off+36:off+36+sz]).split(b"\0", 1)[0].decode("ascii", "replace")
+                props.append((pn, off + 36, sz))
+                off += 36 + ((sz + 3) & ~3)
+            end_off = off
+            for _ in range(nch):
+                end_off = _adt_node_bounds(d, end_off)[2]
+            return props, node_name, end_off
+        def _fix_seed(d, off):
+            props, node_name, _ = _adt_node_bounds(d, off)
+            if node_name == "chosen":
+                for pn, voff, sz in props:
+                    if pn == "random-seed" and sz == 256 and not any(d[voff:voff+sz]):
+                        d[voff:voff+sz] = os.urandom(256)
+                        print("Filled all-zero /chosen/random-seed in ADT with 256 random bytes (prevents pre-KPRINTF hang)", flush=True)
+            nch = struct.unpack_from("<I", d, off + 4)[0]
+            cur = off + 8 + sum(36 + ((sz + 3) & ~3) for _, _, sz in props)
+            for _ in range(nch):
+                cur = _fix_seed(d, cur)
+            return cur
+        _fix_seed(adt_bytes, 0)
+        new_files[adt_key] = bytes(adt_bytes)
         # Keep base scratch-data.img (already contains clean timezone-fixed seed verified on device)
 
         # Bundle merge: preserve ALL precompiled air-cache .nmir3 files and GPUBundles/NativeAdrenoMetal.publish!
