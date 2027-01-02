@@ -65,6 +65,7 @@ archive_order = [
     "component:IcelandIris",
     "component:IcelandCamera",
     "component:Adreno840",
+    "build-link-bridge.py",
 ]
 patch_series_list = [
     { scope = "device", path = "patches/xnu-12377/soc-series.toml" },
@@ -246,7 +247,7 @@ UNIXNU_ALLOW_MISSING_FIRMWARE = "1"
 UNIXNU_GENERATED_DIR = "{tree}/build/generated"
 UNIXNU_WS_ROOT = "{top}"
 ICELAND_GPU_FW_DIR = "{top}/inputs/gpu-fw"
-XNU_EXTRA_LD_ARCHIVES = "-Wl,-force_load,{tree}/build/iceland-touch/libIcelandTouch.a -Wl,-force_load,{tree}/build/iceland-usb/libIcelandUsb.a -Wl,-force_load,{tree}/build/iceland-audio/libIcelandAudio.a -Wl,-force_load,{tree}/build/iceland-wifi/libIcelandWifi.a -Wl,-force_load,{tree}/build/iceland-bluetooth/libIcelandBluetooth.a -Wl,-force_load,{tree}/build/iceland-pogo/libIcelandPogo.a -Wl,-force_load,{tree}/build/iceland-power/libIcelandPower.a -Wl,-force_load,{tree}/build/iceland-acm/libIcelandAcm.a -Wl,-force_load,{tree}/build/iceland-iris/libIcelandIris.a -Wl,-force_load,{tree}/build/iceland-camera/libIcelandCamera.a"
+XNU_EXTRA_LD_ARCHIVES = "-Wl,-force_load,{tree}/build/iceland-touch/libIcelandTouch.a -Wl,-force_load,{tree}/build/iceland-usb/libIcelandUsb.a -Wl,-force_load,{tree}/build/iceland-audio/libIcelandAudio.a -Wl,-force_load,{tree}/build/iceland-wifi/libIcelandWifi.a -Wl,-force_load,{tree}/build/iceland-bluetooth/libIcelandBluetooth.a -Wl,-force_load,{tree}/build/iceland-pogo/libIcelandPogo.a -Wl,-force_load,{tree}/build/iceland-power/libIcelandPower.a -Wl,-force_load,{tree}/build/iceland-acm/libIcelandAcm.a -Wl,-force_load,{tree}/build/iceland-iris/libIcelandIris.a -Wl,-force_load,{tree}/build/iceland-camera/libIcelandCamera.a -Wl,-force_load,{tree}/build/link-bridge/libLinkBridge.a"
 
 [product.releases.macos27.vars]
 LEGACY_OS_PROFILE = "macos-27.3-26C5035r"
