@@ -6,9 +6,14 @@ on:
         description: 'Seconds before auto reboot to Android during RAM boot test'
         required: false
         default: '360'
+      reuse_kernel_from:
+        description: 'Optional run ID of a previous run whose yn-kernel-dtb artifact supplies kernel.macho and ADT (skips kernel rebuild)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   sdk:
@@ -200,6 +205,7 @@ jobs:
           PY
 
       - name: Build kernel (m dtb && m kernel)
+        if: ${{ inputs.reuse_kernel_from == '' }}
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -227,8 +233,27 @@ jobs:
           m -j"$(nproc)" kernel
           ls -lh out/uni_iceland-macos27/global__reference/kernel/obj/ out/uni_iceland-macos27/global__reference/dtb/
 
+      - name: Restore prebuilt kernel and DTB from previous run
+        if: ${{ inputs.reuse_kernel_from != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: yn-kernel-dtb
+          path: ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference
+          run-id: ${{ inputs.reuse_kernel_from }}
+          github-token: ${{ github.token }}
+
+      - name: Verify restored kernel and DTB
+        if: ${{ inputs.reuse_kernel_from != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="$WS_DIR/out/uni_iceland-macos27/global__reference"
+          ls -lh "$OUT_DIR/kernel/obj/" "$OUT_DIR/dtb/"
+          test -s "$OUT_DIR/kernel/obj/kernel.macho"
+          test -s "$OUT_DIR/dtb/device-tree.normalized.adt" || test -s "$OUT_DIR/dtb/device-tree.adt"
+
       - name: Archive kernel and DTB intermediate outputs
-        if: always()
+        if: ${{ always() && inputs.reuse_kernel_from == '' }}
         uses: actions/upload-artifact@v4
         with:
           name: yn-kernel-dtb
@@ -281,12 +306,28 @@ jobs:
           print("NativeMetal source prepared with public overlay")
           PY
 
-          # 2. Mesa source + IR3 static libraries (official Mesa GitLab archive; GitHub mirror lacks this commit)
+          # 2. Mesa source + IR3 static libraries (pinned exact upstream commit via GitHub codeload forks; avoids GitLab HTTP 429)
           MESA_SRC="$RUNNER_TEMP/mesa-src"
           MESA_OUT="$RUNNER_TEMP/mesa-ir3-build"
           MESA_SHA="85fda3b36405bcaea8bffc64aa4f2651dc90770d"
-          curl -fL --retry 3 -o "$RUNNER_TEMP/mesa-$MESA_SHA.tar.gz" \
-            "https://gitlab.freedesktop.org/mesa/mesa/-/archive/$MESA_SHA/mesa-$MESA_SHA.tar.gz"
+          TARBALL="$RUNNER_TEMP/mesa-$MESA_SHA.tar.gz"
+          rm -f "$TARBALL"
+          OK=0
+          for FORK in InSnh-Gd/mesa athei/mesa Viciouss/external_mesa3d TheOfficialFloW/mesa; do
+            echo "Trying Mesa $MESA_SHA from GitHub fork $FORK ..."
+            if curl --ssl-no-revoke -fL --connect-timeout 15 --max-time 180 \
+                 -o "$TARBALL" "https://codeload.github.com/$FORK/tar.gz/$MESA_SHA"; then
+              OK=1
+              echo "Downloaded Mesa tarball from $FORK ($(stat -c%s "$TARBALL") bytes)"
+              break
+            fi
+            rm -f "$TARBALL"
+          done
+          if [ "$OK" != "1" ]; then
+            echo "All GitHub codeload mirrors failed; trying GitLab with long backoff..."
+            curl -fL --retry 8 --retry-all-errors --retry-delay 20 -o "$TARBALL" \
+              "https://gitlab.freedesktop.org/mesa/mesa/-/archive/$MESA_SHA/mesa-$MESA_SHA.tar.gz"
+          fi
           rm -rf "$MESA_SRC" "$RUNNER_TEMP/mesa-x"
           mkdir -p "$RUNNER_TEMP/mesa-x"
           tar -xzf "$RUNNER_TEMP/mesa-$MESA_SHA.tar.gz" -C "$RUNNER_TEMP/mesa-x"
