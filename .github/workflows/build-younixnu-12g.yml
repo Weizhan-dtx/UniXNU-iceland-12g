@@ -347,9 +347,20 @@ jobs:
           # On Mach-O targets, -fvisibility=hidden makes internal static-lib functions local (non-N_EXT).
           # Make symbols externally visible for static linking into the single bundle (dead_strip + strip -x still apply).
           python3 - "$MESA_SRC" <<'PY'
-          import sys
+          import re, sys
           from pathlib import Path
           root = Path(sys.argv[1])
+          # Force full NIR sources (with no gallium/vulkan drivers, Mesa defaults libnir to 712B nir_stub.c headers-only archive)
+          nir_mb = root / "src/compiler/nir/meson.build"
+          nt = nir_mb.read_text(encoding="utf-8")
+          nt2, nrep = re.subn(
+              r"with_nir_headers_only\s*=\s*not with_gfx_compute or \(\n.*?\.contains\(true\)\)",
+              "with_nir_headers_only = false",
+              nt, count=1, flags=re.S,
+          )
+          assert nrep == 1, "with_nir_headers_only assignment block not matched in nir/meson.build"
+          nir_mb.write_text(nt2, encoding="utf-8")
+          print("Forced with_nir_headers_only = false in src/compiler/nir/meson.build")
           changed = []
           for mb in root.rglob("meson.build"):
               t = mb.read_text(encoding="utf-8")
@@ -364,6 +375,7 @@ jobs:
             --toolchain "$UNIXNU_TOOLCHAIN" --sdk "$ICELAND_MACOS_SDK" \
             --ar "$(command -v llvm-ar || command -v llvm-ar-18)" --ld64-lld "$LD64_LLD_BIN" \
             --meson "$(command -v meson)" --ninja "$(command -v ninja)"
+          python3 -c "from pathlib import Path; p=Path('$MESA_OUT/build/src/compiler/nir/libnir.a'); sz=p.stat().st_size; print('Full libnir.a size =', sz); assert sz > 2000000, f'libnir.a is stub/too small: {sz}'"
 
           # 3. Build & sign bundle
           METAL_OUT="$RUNNER_TEMP/nativemetal-out"
