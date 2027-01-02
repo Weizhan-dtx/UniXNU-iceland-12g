@@ -221,6 +221,16 @@ jobs:
           m -j"$(nproc)" kernel
           ls -lh out/uni_iceland-macos27/global__reference/kernel/obj/ out/uni_iceland-macos27/global__reference/dtb/
 
+      - name: Archive kernel and DTB intermediate outputs
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: yn-kernel-dtb
+          path: |
+            ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/kernel/obj/kernel.macho
+            ${{ env.WS_DIR }}/out/uni_iceland-macos27/global__reference/dtb/*.adt
+          if-no-files-found: warn
+
       - name: Build Mesa IR3 libs and cross-compile NativeAdrenoMetal.bundle
         shell: bash
         run: |
@@ -288,6 +298,14 @@ jobs:
             --objcopy "$OBJCOPY_BIN" --ld64-lld "$LD64_LLD_BIN"
           ls -laR "$METAL_OUT/NativeAdrenoMetal.bundle"
           cat "$METAL_OUT/NativeAdrenoMetal.cdhash"
+
+      - name: Archive NativeMetal bundle intermediate outputs
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: yn-metal-bundle
+          path: ${{ runner.temp }}/nativemetal-out
+          if-no-files-found: warn
 
       - name: Assemble L5 RAM-boot image
         shell: bash

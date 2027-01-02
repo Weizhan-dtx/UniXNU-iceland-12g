@@ -86,14 +86,16 @@ def main():
     print(f"New kernel: {k_src} ({k_src.stat().st_size} B), New ADT: {adt_src} ({adt_src.stat().st_size} B)", flush=True)
 
     bc = tomllib.loads(args.board_toml.read_text(encoding="utf-8"))
-    # Keep ALL author BoardConfig boot_args intact (no data-reset, no LBA/GPT override, author native Dynamic cpufreq=2 & 144Hz).
-    boot_args = list(bc["board"]["boot_args"])
+    # Keep author BoardConfig boot_args (no data-reset, no LBA/GPT override, dynamic cpufreq=2 & 144Hz lock).
+    # Drop only boot-payload-release=1 (pure post-boot RAM release hint; retaining payload pages in 9GB RAM is harmless)
+    # so total CommandLine bytes + NUL fit strictly below arm64 BOOT_LINE_LENGTH=1024 (hard XNU limit).
+    boot_args = [a for a in bc["board"]["boot_args"] if a != "boot-payload-release=1"]
     boot_args = ["timebase-hz=19200000" if a.startswith("timebase-hz=") else a for a in boot_args]
     boot_args = [a for a in boot_args if not a.startswith("data-persist=") and not a.startswith("opd2513-auto-reboot=")]
-    boot_args += ["data-persist=2", "stderr-log=1", f"opd2513-auto-reboot={args.auto_reboot}"]
+    boot_args += ["data-persist=2", f"opd2513-auto-reboot={args.auto_reboot}"]
     argline = " ".join(boot_args)
     print(f"boot-args ({len(argline.encode('utf-8'))} bytes): {argline}", flush=True)
-    assert len(argline.encode("utf-8")) < 980, len(argline.encode("utf-8"))
+    assert len(argline.encode("utf-8")) <= 1005, len(argline.encode("utf-8"))
 
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
@@ -183,8 +185,9 @@ def main():
         if nsub != 1:
             raise SystemExit("args entry not found in unixnu.toml")
         toml_bytes = new_toml.encode("utf-8")
-        print(f"unixnu.toml size = {len(toml_bytes)} bytes (limit 1420)", flush=True)
-        assert len(toml_bytes) <= 1420, len(toml_bytes)
+        # UEFI UniXNULib/Config.c reads unixnu.toml via dynamic pool allocation (UniXNUReadFile); no 1420-byte file limit.
+        print(f"unixnu.toml size = {len(toml_bytes)} bytes", flush=True)
+        assert len(toml_bytes) <= 8192, len(toml_bytes)
         new_files[toml_key] = toml_bytes
 
         new_vol = ft.build_fat200(new_files, dirs)
