@@ -51,6 +51,12 @@ def main():
     mt = m_p.read_text(encoding="utf-8")
     reps = [
         ("    uint64_t cpu_start=0;\n", ""),
+        ("""    const size_t cpu=NativeAdrenoCpuPageBytes();
+    if(!backing_bytes_ || backing_bytes_!=backingAllocationBytes(bytes))return kIOReturnUnsupported;""",
+         """    if(!backing_bytes_ || backing_bytes_!=backingAllocationBytes(bytes))return kIOReturnUnsupported;"""),
+        ("""    const size_t cpu=NativeAdrenoCpuPageBytes();
+    /* Pool pages first: taken and zero-filled here, outside the driver's lock. Nothing to clean, no cache holds them. */""",
+         """    /* Pool pages first: taken and zero-filled here, outside the driver's lock. Nothing to clean, no cache holds them. */"""),
         ("""        if(!(offset&(cpu-1))) {
             if((physical&(cpu-1)) || length<cpu || cpu>limit-physical)return kIOReturnUnsupported;
             cpu_start=physical;
