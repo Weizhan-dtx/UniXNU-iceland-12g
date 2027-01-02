@@ -290,18 +290,15 @@ def main():
     assert (ath_mod / "out/ath12k-src").is_dir(), "out/ath12k-src missing"
     assert (ath_mod / "deps/linux/drivers/net/wireless/ath/ath12k/pci.c").is_file(), "deps/linux pci.c missing"
 
-    # vendor symlinks required by IcelandWifi/build_wifi.py (-I pkg/vendor/sheng, -I pkg/vendor/Ath12kWifi/include)
+    # Public checkout ALREADY vendors both IcelandWifi/vendor/sheng (WifiScan*.h) and
+    # IcelandWifi/vendor/Ath12kWifi/include (nw_abi.h, nw_control*.h). Never clobber them with symlinks!
     wifi_vendor = ws / "external/drivers/IcelandWifi/vendor"
-    wifi_vendor.mkdir(parents=True, exist_ok=True)
-    for vname, target in [("Ath12kWifi", ath_mod), ("sheng", ath_mod / "shim/include")]:
-        link = wifi_vendor / vname
-        if link.is_symlink() or link.exists():
-            if link.is_dir() and not link.is_symlink():
-                shutil.rmtree(link)
-            else:
-                link.unlink()
-        link.symlink_to(target, target_is_directory=True)
-    assert (wifi_vendor / "Ath12kWifi/include/nw_abi.h").is_file(), "vendor/Ath12kWifi/include/nw_abi.h missing"
+    for rel_h in (
+        "sheng/WifiScan.h", "sheng/WifiScanPolicy.h", "sheng/WifiScanResult.h",
+        "Ath12kWifi/include/nw_abi.h", "Ath12kWifi/include/nw_control.h", "Ath12kWifi/include/nw_control_endpoint.h",
+    ):
+        assert (wifi_vendor / rel_h).is_file(), f"Missing public IcelandWifi vendored header: {rel_h}"
+    print("IcelandWifi public vendor headers verified intact (vendor/sheng and vendor/Ath12kWifi preserved)", flush=True)
 
     print("=== 6. Export build environment variables ===", flush=True)
     tc = Path(os.environ.get("UNIXNU_TOOLCHAIN", "/opt/unixnu-linux"))
